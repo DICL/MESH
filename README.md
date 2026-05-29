@@ -15,7 +15,6 @@ MESH/
 ├── Graph/            # SNAP-based graph workloads and preprocessing scripts
 ├── bin/              # Executables generated after compilation
 ├── lib/              # Compiled libraries
-├── libpmemobj++/     # PMDK dependency (if applicable)
 ├── timer.h           # Timer utility
 └── Makefile          # Build configuration
 ```
@@ -108,7 +107,7 @@ python3 workload_generator.py -p 8 -s 0.1 --load-ops 0 --run-ops 20000000 --mix 
 
 # 3. Run benchmark
 cd ..
-./bin/MESH Synthetic_Skew_0_1_W100_R0_0_20M 96
+./bin/{executable_file} Synthetic_Skew_0_1_W100_R0_0_20M 96
 
 # 4. (Optional) Generate graph workload
 cd Graph
