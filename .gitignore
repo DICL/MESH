@@ -1,0 +1,17 @@
+# Build output
+bin/
+*.o
+*.a
+*.so
+*.so.*
+
+# PMDK compiled artifacts
+third/pmdk/src/nondebug/
+third/pmdk/src/debug/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
