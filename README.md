@@ -107,9 +107,9 @@ python3 workload_generator.py -p 8 -s 0.1 --load-ops 0 --run-ops 20000000 --mix 
 
 # 3. Run benchmark
 cd ..
-./bin/{executable_file} Synthetic_Skew_0_1_W100_R0_0_20M 96
+./bin/{executable_name} Synthetic_Skew_0_1_W100_R0_0_20M 96
 
-# 4. (Optional) Generate graph workload
+# 4. (Optional) Generate graph workload (Real-world Dataset)
 cd Graph
 python3 preprocess_snap_to_load_run.py
 cd ..
