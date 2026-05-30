@@ -922,11 +922,11 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 
 		int req_bits = CalculateRequiredBits(M);
 		if (req_bits != prev_req_bits) {
-			BuildMasksFromRank<8>(sorted_bits, req_bits, masks_Total);
+			BuildMasksFromRank<kMaskCand>(sorted_bits, req_bits, masks_Total);
 			prev_req_bits = req_bits;
 		}
 
-		int best = FindValidMaskForM<8>(keys_Total, M, masks_Total, req_bits);
+		int best = FindValidMaskForM<kMaskCand>(keys_Total, M, masks_Total, req_bits);
 		if (best != -1) {
 			return SegmentResizing(pool_addr, cur_hdr, next_hdr, cur_seg, hash_key, key, value, M, masks_Total[best]);
 		}
