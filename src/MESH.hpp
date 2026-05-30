@@ -376,8 +376,7 @@ private:
 	}
 
 	Header_ptr* NewHeaderPtr(SharedAllocator *pool_addr) {
-		Header_ptr* header_ptr = new Header_ptr[kDirectorySize];
-		//Header_ptr* header_ptr = (Header_ptr *)pool_addr->allocate(sizeof(Header_ptr) * kDirectorySize);
+		Header_ptr* header_ptr = (Header_ptr *)pool_addr->allocate(sizeof(Header_ptr) * kDirectorySize);
 		for (uint32_t i = 0; i < kDirectorySize; ++i) {
 			__atomic_store_n(&header_ptr[i], nullptr, __ATOMIC_SEQ_CST);
 		}
