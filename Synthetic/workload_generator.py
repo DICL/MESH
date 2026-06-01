@@ -42,7 +42,6 @@ def parse_mix(s: str) -> dict:
     for it in items:
         k, v = it.split("=", 1)
         out[k.strip().lower()] = float(v.strip().replace("%", ""))
-    # 누락 키 보정 + 합계 확인 (insert/read/delete 3종만)
     out.setdefault("insert", 0.0)
     out.setdefault("read", 0.0)
     out.setdefault("delete", 0.0)
@@ -80,7 +79,7 @@ def progress_tick(phase: str, done: int, total: int, last_mark: int) -> int:
 
 # -------- filename helpers --------
 def fmt_ops(n: int) -> str:
-    """1_000 -> '1K', 1_000_000 -> '1M', 그 외는 숫자 그대로"""
+    """1_000 -> '1K', 1_000_000 -> '1M'"""
     if n % 1_000_000 == 0 and n != 0:
         return f"{n // 1_000_000}M"
     if n % 1_000 == 0 and n != 0:
@@ -92,16 +91,13 @@ def main():
     ap.add_argument("--peaks", "-p", type=int, required=True)
     ap.add_argument("--scale", "-s", type=float, required=True)
 
-    # 레거시 모드(예전 방식): --ops + --mix
     ap.add_argument("--ops", "-n", type=int, default=None, help="(legacy) total ops; LOAD uses this, RUN splits this by --mix")
 
-    # 새로 추가: LOAD 수와 RUN 수 분리 지정 (비율은 여전히 --mix로)
     ap.add_argument("--load-ops", type=int, default=None, help="number of INSERTs in LOAD phase")
     ap.add_argument("--run-ops", type=int, default=None, help="total ops in RUN phase (READ/INSERT/DELETE split by --mix)")
 
     ap.add_argument("--mix", "-m", type=str, required=True, help='ratio for RUN, e.g. "insert=50,read=40,delete=10"')
-
-    # negative READ 지원 (기본 False)
+    
     ap.add_argument("--negative", action="store_true", help="if set, READs are negative (keys not present in LOAD)")
 
     ap.add_argument("--seed", type=int, default=None)
@@ -126,26 +122,20 @@ def main():
     read_pct   = int(round(mix.get("read", 0)))
     delete_pct = int(round(mix.get("delete", 0)))
 
-    # ---- 모드 결정 ----
     if args.load_ops is not None or args.run_ops is not None:
-        # 새 모드: LOAD/ RUN 개수 분리
         load_n = int(args.load_ops if args.load_ops is not None else 0)
         run_total = int(args.run_ops if args.run_ops is not None else 0)
     else:
-        # 레거시: --ops 하나로
         if args.ops is None:
             raise ValueError("Provide either (--load-ops and/or --run-ops) OR legacy --ops.")
         load_n = int(args.ops)
         run_total = int(args.ops)
 
-    # RUN을 mix로 분할 (INSERT/READ/DELETE 모두)
     counts = split_counts(run_total, mix)
     run_inserts = int(counts.get("insert", 0))
     run_reads   = int(counts.get("read", 0))
     run_deletes = int(counts.get("delete", 0))
 
-    # DELETE는 LOAD에서 unique 키가 필요하므로 load_n으로 캡
-    # READ는 중복 키를 허용하므로 캡 불필요; pool 크기만 load_n으로 제한
     if run_deletes > load_n:
         print(f"[WARN] DELETE needed from LOAD ({run_deletes}) > LOAD inserts ({load_n}); capping DELETE to {load_n}.")
         run_deletes = load_n
@@ -157,7 +147,6 @@ def main():
     need_from_load = min(read_pool_need + run_deletes, load_n)
     read_pool_size = need_from_load - run_deletes
 
-    # ---- 파일명 생성 ----
     safe_scale = str(args.scale).replace(".", "_")
     tag = f"Synthetic_Skew_{safe_scale}_W{insert_pct}_R{read_pct}_D{delete_pct}_{fmt_ops(load_n)}_{fmt_ops(run_total)}"
     
@@ -166,9 +155,8 @@ def main():
 
     load_path = Path(f"{tag}.load")
     run_path = Path(f"{tag}.run")
-    keys_path = Path(f"{tag}.keys")  # 임시 키 저장(옵션)
+    keys_path = Path(f"{tag}.keys")  
 
-    # ---- LOAD 생성 + READ/DELETE 샘플링 ----
     print("\n# Generating LOAD keys (vectorized batches)...")
     load_mark = 0
     produced = 0
@@ -187,7 +175,6 @@ def main():
             # also store to temp .keys (optional / for debugging)
             kf.write("\n".join(str(int(k)) for k in keys) + "\n")
 
-            # READ/DELETE 샘플링 (LOAD에서 추출)
             if remaining_pick > 0:
                 if remaining_total == bsz:
                     idx = rng.choice(bsz, remaining_pick, replace=False)
@@ -207,18 +194,15 @@ def main():
             remaining_total -= bsz
             load_mark = progress_tick("LOAD", produced, load_n, load_mark)
 
-    # ---- 필요 시 NEGATIVE READ 키 생성 (독립 RNG 스트림) ----
     neg_read_keys = None
     if args.negative and run_reads > 0:
         print("\n# Building negative READ keys (seed-shifted stream; no set/sort)...")
         if args.seed is None:
-            neg_rng = np.random.default_rng()           # OS entropy 기반 독립 스트림
+            neg_rng = np.random.default_rng()       
         else:
-            # 간단한 seed 변형: +1 (원하면 상수 XOR 등으로 바꿔도 됨)
             neg_rng = np.random.default_rng(args.seed + 1)
         neg_read_keys = gen_keys_batch(probs, dom_bits, run_reads, neg_rng)
 
-    # ---- RUN 생성 ----
     run_total_check = run_reads + run_inserts + run_deletes
     print(run_total_check)
     if run_total_check > 0:
@@ -253,7 +237,6 @@ def main():
                             to_write -= bsz
                             run_mark = progress_tick("RUN ", done, run_total_check, run_mark)
 
-            # DELETE (LOAD에서 샘플한 나머지)
             if run_deletes > 0:
                 deletes_part = picked_from_load[read_pool_size:read_pool_size + run_deletes]
                 for k in deletes_part:
@@ -261,7 +244,6 @@ def main():
                     done += 1
                     run_mark = progress_tick("RUN ", done, run_total_check, run_mark)
 
-            # INSERT
             to_make = run_inserts
             while to_make > 0:
                 bsz = min(args.batch, to_make)
@@ -278,7 +260,6 @@ def main():
         except OSError:
             pass
 
-    # 셔플 + 경로 출력
     if run_total_check > 0:
         subprocess.run(["shuf", "-o", str(run_path), str(run_path)], check=True)
         print(f"\nWrote:\n  {load_path.resolve()}\n  {run_path.resolve()}")

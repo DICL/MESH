@@ -777,11 +777,6 @@ int main(int argc, char **argv) {
 // ============================================================
 // Queue-Latency Benchmark  (compiled only with -DQUEUE_LATENCY)
 //
-// Design: 1 producer thread + N worker threads sharing 8 SPMC queues.
-// Producer generates a single global Poisson arrival stream (rate λ) and
-// pushes arrivals round-robin across 8 lock-free SPMC queues (~N/8 workers
-// each).  When one worker is slow, the others in its group continue draining
-// the shared queue — true M/M/N work-sharing without a global CAS bottleneck.
 // Latency = done_tsc - arrive_tsc  (queueing delay + service time).
 // ============================================================
 

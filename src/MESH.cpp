@@ -953,11 +953,11 @@ SPLIT:
 	for (size_t M = start_M_Split; M <= max_M_Split; ++M) {
 		int split_req_bits = CalculateRequiredBits(M);
 		if (split_req_bits != prev_split_bits) {
-			BuildMasksFromRank<8>(sorted_bits_Split, split_req_bits, smart_masks_Split);
+			BuildMasksFromRank<kMaskCand>(sorted_bits_Split, split_req_bits, smart_masks_Split);
 			prev_split_bits = split_req_bits;
 		}
 
-		int best = FindValidMaskForM<8>(keys_Move, M, smart_masks_Split, split_req_bits);
+		int best = FindValidMaskForM<kMaskCand>(keys_Move, M, smart_masks_Split, split_req_bits);
 		if (best != -1) {
 			return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, smart_masks_Split[best], M);
 		}
@@ -1337,7 +1337,7 @@ template <typename K, typename V>
 float MESH<K, V>::Memory_Usage(void) {
 		Directory* directories = rootDir_;
 		Directory* node_stack[kMaxLevel];
-		int        entry_stack[kMaxLevel];
+		int	entry_stack[kMaxLevel];
 
 		int entry_idx = 0;
 		int directory_level = 0;
@@ -1356,11 +1356,13 @@ float MESH<K, V>::Memory_Usage(void) {
 
 
 			if (entry_idx == 0) {
+				/* To include directory usage, enable this code */
 				//total_bytes += sizeof(uintptr_t) * kDirectorySize;
 				if (directory_level == kMaxLevel - 2) {
 					for (int i = 0; i < kDirectorySize; ++i) {
 						Header_ptr* header_ptr = (Header_ptr*)directories[i].data;
 						if (header_ptr != nullptr) {
+							/* To include directory usage, enable this code */
 							//total_bytes += sizeof(uintptr_t) * kDirectorySize; 
 						}
 					}
