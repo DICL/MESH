@@ -1411,11 +1411,7 @@ float MESH<K, V>::Memory_Usage(void) {
     while (cur_segment != nullptr) {
       uint16_t current_M = GetBucketBit(cur_segment->seg_slot[cur_segment->shadow_ptr]);
       struct Bucket* cur_buckets = reinterpret_cast<struct Bucket *>(get_pointer(cur_segment->seg_slot[cur_segment->shadow_ptr]));
-#ifdef STASH
 			total_bytes += (current_M + 4) * kNumPairPerBucket * sizeof(Pair);
-#else
-			total_bytes += current_M * kNumPairPerBucket * sizeof(Pair);
-#endif
       cur_segment = cur_segment->get_next();
     }
 
