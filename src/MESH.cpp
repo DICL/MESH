@@ -1,10 +1,41 @@
 #include "MESH.hpp"
 #include <iostream>
 #include <typeinfo>
+#include <random>
+#include <algorithm>
 
 #define f_seed 0xc70697UL
 #define s_seed 0xc70697UL
-#define VALUE_MASK 0x0000FFFFFFFFFFFF 
+#define VALUE_MASK 0x0000FFFFFFFFFFFF
+
+#if !defined(MESH_MASK_DA) && !defined(MESH_MASK_POSTFIX)
+#define MESH_MASK_DA 1
+#endif
+#if (defined(MESH_MASK_DA) + \
+     defined(MESH_MASK_POSTFIX)) != 1
+#error "Exactly one MESH mask strategy must be selected (MESH_MASK_DA / MESH_MASK_POSTFIX)"
+#endif
+#if defined(MESH_MASK_DA)
+#define MESH_MASK_RANKED 1
+#endif
+
+#if defined(MESH_MASK_RANKED)
+  #ifndef MESH_MASK_CANDIDATES
+  #define MESH_MASK_CANDIDATES 8
+  #endif
+  #if MESH_MASK_CANDIDATES < 1
+  #error "MESH_MASK_CANDIDATES must be >= 1"
+  #endif
+  #ifndef MESH_DA_SAMPLE_C
+  #define MESH_DA_SAMPLE_C 7
+  #endif
+  #if MESH_DA_SAMPLE_C < 0
+  #error "MESH_DA_SAMPLE_C must be >= 0"
+  #endif
+  inline constexpr int kDASampleC     = MESH_DA_SAMPLE_C;       
+  inline constexpr int kDAMaskCandCap = MESH_MASK_CANDIDATES;   
+  inline constexpr int kDACandBudget  = MESH_MASK_CANDIDATES;   
+#endif
 
 template <typename K, typename V>
 bool Header<K, V>::ConsistencyCheckForABA(struct Header<K, V>* head, K search_key, struct Header<K, V>** prev_ptr, struct Header<K, V>** cur_ptr, bool isRead) {
@@ -638,6 +669,7 @@ static int CalculateRequiredBits(size_t M) {
 	return target_bits;
 }
 
+
 static void AnalyzeBitCounts(const uint32_t hist[8][256], uint32_t cnt[64]) {
 	for (int b = 0; b < 64; ++b) cnt[b] = 0;
 	for (int bp = 0; bp < 8; ++bp) {
@@ -669,70 +701,120 @@ static void RankBits(const uint32_t cnt[64], size_t total_keys, int sorted_indic
 	std::sort(bitarr, bitarr + 64, [](const BitSc& a, const BitSc& b) {
 		return a.sc < b.sc;
 	});
-	
+
 	for (int i = 0; i < 64; ++i) {
 		sorted_indices[i] = bitarr[i].b;
 	}
 }
 
-template <int kMaskCand>
-static void BuildMasksFromRank(const int sorted_indices[64], int num_bits, uint64_t out_masks[kMaskCand]) {
-	if constexpr (kMaskCand == 1) {
+
+#if defined(MESH_MASK_RANKED)
+static int DA_BuildSample(const int sorted_indices[64], int num_bits, int c, int budget,
+                          uint64_t seed_key, uint64_t seed_depth,
+                          uint64_t* out_masks, int* total_combos) {
+	if (num_bits <= 0) { out_masks[0] = 0; if (total_combos) *total_combos = 1; return 1; }
+	int pool = num_bits + c;
+	if (pool > 64) pool = 64;
+	if (pool <= num_bits) {
 		uint64_t m = 0;
-		for (int i = 0; i < num_bits; ++i) {
-			m |= (1ULL << sorted_indices[i]);
-		}
+		for (int i = 0; i < num_bits; ++i) m |= (1ULL << sorted_indices[i]);
 		out_masks[0] = m;
+		if (total_combos) *total_combos = 1;
+		return 1;
 	}
-	
-	else {
-		for (int c = 0; c < kMaskCand; ++c) {
+
+	long N = 1;
+	for (int i = 1; i <= c; ++i) N = N * (num_bits + i) / i;
+	if (total_combos) *total_combos = (int)N;
+
+	if (N <= (long)budget) { 
+		int idx[64];
+		for (int i = 0; i < num_bits; ++i) idx[i] = i;
+		int n = 0;
+		while (true) {
 			uint64_t m = 0;
-			for (int i = 0; i < num_bits; ++i) {
-				int idx = (c + i) % 64;
-				m |= (1ULL << sorted_indices[idx]);
-			}
-			out_masks[c] = m;
+			for (int i = 0; i < num_bits; ++i) m |= (1ULL << sorted_indices[idx[i]]);
+			out_masks[n++] = m;
+			int p = num_bits - 1;
+			while (p >= 0 && idx[p] == pool - num_bits + p) --p;
+			if (p < 0) break;
+			++idx[p];
+			for (int q = p + 1; q < num_bits; ++q) idx[q] = idx[q - 1] + 1;
 		}
+		return n;
 	}
-}
 
-/* RankBits + BuildMasksFromRank */
-template <int kMaskCand>
-static void GenerateCandidateMasks(const uint32_t cnt[64], size_t total_keys, int num_bits, uint64_t out_masks[kMaskCand]) {
-	struct BitSc { int b; uint64_t sc; };
-	BitSc bitarr[64];
+	auto mix = [](uint64_t s, uint64_t v) -> uint64_t {
+		s ^= v + 0x9E3779B97F4A7C15ULL + (s << 6) + (s >> 2);
+		return s;
+	};
+	uint64_t rng = 0x9E3779B97F4A7C15ULL;
+	rng = mix(rng, seed_key);
+	rng = mix(rng, seed_depth);
+	rng = mix(rng, (uint64_t)num_bits);
+	auto next = [&rng]() -> uint64_t { 
+		uint64_t z = (rng += 0x9E3779B97F4A7C15ULL);
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+		return z ^ (z >> 31);
+	};
+	auto next_unit = [&next]() -> double { 
+		return (double)(next() >> 11) * (1.0 / 9007199254740992.0);
+	};
 
-	for (int b = 0; b < 64; ++b) {
-		uint64_t twice = ((uint64_t)cnt[b]) << 1;
-		uint64_t score = (twice >= total_keys) ? (twice - total_keys) : (total_keys - twice);
-		bitarr[b] = {b, score};
-	}
-	std::sort(bitarr, bitarr + 64, [](const BitSc& a, const BitSc& b) { return a.sc < b.sc; });
+	double w[64];
+	for (int r = 0; r < pool; ++r) w[r] = 1.0 / (double)(r + 1); 
 
-	for (int c = 0; c < kMaskCand; ++c) {
+	int produced = 0;
+	int guard = 0;
+	const int GUARD_MAX = 64 * budget + 256; 
+	while (produced < budget && guard < GUARD_MAX) {
+		++guard;
+		bool used[64] = {false};
 		uint64_t m = 0;
-		for (int i = 0; i < num_bits; ++i) {
-			int idx = c + i;
-			if (idx >= 64) idx = 63;
-			m |= (1ULL << bitarr[idx].b);
+		for (int j = 0; j < num_bits; ++j) { 
+			double total = 0.0;
+			for (int r = 0; r < pool; ++r) if (!used[r]) total += w[r];
+			double u = next_unit() * total; 
+			int sel = -1;
+			for (int r = 0; r < pool; ++r) {
+				if (used[r]) continue;
+				u -= w[r];
+				if (u <= 0.0) { sel = r; break; }
+			}
+			if (sel < 0) for (int r = pool - 1; r >= 0; --r) if (!used[r]) { sel = r; break; }
+			used[sel] = true;
+			m |= (1ULL << sorted_indices[sel]);
 		}
-		out_masks[c] = m;
+		bool dup = false;
+		for (int i = 0; i < produced; ++i) if (out_masks[i] == m) { dup = true; break; }
+		if (!dup) out_masks[produced++] = m;
 	}
+	return produced;
 }
 
+#endif // MESH_MASK_RANKED
+
+
 template <int kMaskCand>
-int FindValidMaskForM(const std::vector<uint64_t>& keys, size_t M, uint64_t masks[kMaskCand], uint64_t num_bits) {
+int FindValidMaskForM(const std::vector<uint64_t>& keys, size_t M, uint64_t masks[kMaskCand], uint64_t num_bits, int n_active = kMaskCand) {
 	const int PROBE_DIST = 16;
 	const int BUCKET_CAP = kNumPairPerBucket;
 	const int WINDOW_SIZE = PROBE_DIST / BUCKET_CAP;
 	const int MAX_IN_WINDOW = 16;
 	const int HARD_LIMIT = 17;
 
-	std::vector<uint16_t> cnts(kMaskCand * M, 0);
-	
+	if (n_active < 1) return -1;
+	if (n_active > kMaskCand) n_active = kMaskCand;
+
+	static thread_local std::vector<uint16_t> cnts_buf;
+	size_t need = (size_t)n_active * M;
+	if (cnts_buf.size() < need) cnts_buf.resize(need);
+	std::fill(cnts_buf.begin(), cnts_buf.begin() + need, (uint16_t)0);
+	uint16_t* cnts = cnts_buf.data();
+
 	bool mask_failed[kMaskCand] = {false};
-	int active_masks = kMaskCand;
+	int active_masks = n_active;
 
 	size_t N = keys.size();
 	size_t i = 0;
@@ -742,14 +824,14 @@ int FindValidMaskForM(const std::vector<uint64_t>& keys, size_t M, uint64_t mask
 	while (i < N) {
 		if (active_masks == 0) return -1;
 		size_t batch_end = std::min(i + BATCH_SIZE, N);
-		
+
 		for (; i < batch_end; ++i) {
 			uint64_t k = keys[i];
 #pragma unroll
-			for (int s = 0; s < kMaskCand; ++s) {
+			for (int s = 0; s < n_active; ++s) {
 
 				if (mask_failed[s]) continue;
-				
+
 				uint64_t gathered = extract_bits(k, masks[s]);
 				uint64_t virtual_hash = gathered << (64 - num_bits);
 				size_t idx = (size_t)(((__uint128_t)virtual_hash * (__uint128_t)M) >> 64);
@@ -763,7 +845,7 @@ int FindValidMaskForM(const std::vector<uint64_t>& keys, size_t M, uint64_t mask
 		}
 
 		int current_active = 0;
-		for (int s = 0; s < kMaskCand; ++s) {
+		for (int s = 0; s < n_active; ++s) {
 			if (!mask_failed[s]) current_active++;
 		}
 		active_masks = current_active;
@@ -773,8 +855,8 @@ int FindValidMaskForM(const std::vector<uint64_t>& keys, size_t M, uint64_t mask
 
 	int best_s = -1;
 	uint64_t best_variance = UINT64_MAX;
-	
-	for (int s = 0; s < kMaskCand; ++s) {
+
+	for (int s = 0; s < n_active; ++s) {
 		if (mask_failed[s]) continue;
 
 		uint16_t* base = &cnts[s * M];
@@ -803,6 +885,29 @@ int FindValidMaskForM(const std::vector<uint64_t>& keys, size_t M, uint64_t mask
 	return best_s;
 }
 
+static uint64_t BuildPostfixMask(int num_bits, uint64_t local_depth) {
+	if (num_bits <= 0) return 0;
+	if (num_bits >= 64) return UINT64_MAX;
+
+	uint64_t seg_lo = kShift;
+	uint64_t seg_hi = kShift + local_depth;
+	if (seg_hi > 64) seg_hi = 64;
+
+	uint64_t mask = 0;
+	int taken = 0;
+	for (int b = 0; b < 64 && taken < num_bits; ++b) {
+		if ((uint64_t)b >= seg_lo && (uint64_t)b < seg_hi) continue;
+		mask |= (1ULL << b);
+		++taken;
+	}
+	for (int b = 0; b < 64 && taken < num_bits; ++b) {
+		if (mask & (1ULL << b)) continue;
+		mask |= (1ULL << b);
+		++taken;
+	}
+	return mask;
+}
+
 double get_tolerance(double target_LF) {
   if (target_LF <= 0.3) return target_LF;
   if (target_LF >= 0.7) return 1.0;
@@ -818,17 +923,32 @@ double get_tolerance(double target_LF) {
 template <typename K, typename V> 
 bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct Header<K, V>* cur_hdr, struct Header<K, V>* next_hdr, uint64_t cur_seg, HashKey hash_key, K key, V value) {
 	uint64_t current_M = GetBucketBit(cur_seg);
+
+#ifdef MESH_SMO_SPLIT_ONLY
+	return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, NO_MASK, current_M);
+#else
 	struct Bucket* cur_buckets = (struct Bucket *)get_pointer(cur_seg);
 	uint64_t local_depth = GetLocalDepth(reinterpret_cast<uint64_t>(cur_hdr->next.load()));
+#if defined(MESH_MASK_RANKED)
 	uint32_t hist_Total[8][256] = {0};
 	uint32_t hist_Move[8][256] = {0};
+#endif
 
-	std::vector<uint64_t> keys_Total;
-	std::vector<uint64_t> keys_Move;
+	static thread_local std::vector<uint64_t> keys_Total_buf;
+	static thread_local std::vector<uint64_t> keys_Move_buf;
+	keys_Total_buf.clear();
+	keys_Move_buf.clear();
+	std::vector<uint64_t>& keys_Total = keys_Total_buf;
+	std::vector<uint64_t>& keys_Move = keys_Move_buf;
 	keys_Total.reserve((current_M + 4) * kNumPairPerBucket);
 	keys_Move.reserve((current_M + 4) * kNumPairPerBucket);
 
+	constexpr int kPrefetchDist = 8;
+
 	for (int i = 0; i < current_M; ++i) {
+		if (i + kPrefetchDist < current_M) {
+			_mm_prefetch((const char *)&cur_buckets[i + kPrefetchDist], _MM_HINT_T0);
+		}
 		for (int j = 0; j < kNumPairPerBucket; ++j) {
 			K k = cur_buckets[i].data[j].key;
 			if (k == EMPTY) continue;
@@ -836,23 +956,34 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 			k = hash_funcs[0](&cur_buckets[i].data[j].key, sizeof(HashKey), f_seed);
 #endif
 			keys_Total.push_back(k);
+#if defined(MESH_MASK_RANKED)
 			for(int b=0; b<8; ++b) hist_Total[b][(k >> (b * 8)) & 0xFF]++;
+#endif
 
 			if ((k >> kShift) & (1 << local_depth)) {
 				keys_Move.push_back(k);
+#if defined(MESH_MASK_RANKED)
 				for (int b = 0; b < 8; ++b) hist_Move[b][(k >> (b*8)) & 0xFF]++;
+#endif
 			}
 		}
 	}
 
 	keys_Total.push_back(hash_key);
+#if defined(MESH_MASK_RANKED)
 	for(int b=0; b<8; ++b) hist_Total[b][(hash_key >> (b * 8)) & 0xFF]++;
+#endif
 
 	if ((hash_key >> kShift) & (1 << local_depth)) {
 		keys_Move.push_back(hash_key);
+#if defined(MESH_MASK_RANKED)
 		for (int b = 0; b < 8; ++b) hist_Move[b][(hash_key >> (b * 8)) & 0xFF]++;
+#endif
 	}
 
+  for (int p = 0; p < 4; ++p) {
+    _mm_prefetch((const char *)&cur_hdr->stash[p * kNumPairPerBucket], _MM_HINT_T0);
+  }
   for (int i = 0; i < kNumPairPerBucket * 4; ++i) {
     K k = cur_hdr->stash[i].key;
     if (k == EMPTY) continue;
@@ -860,19 +991,30 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 		k = hash_funcs[0](&cur_hdr->stash[i].key, sizeof(HashKey), f_seed);
 #endif
     keys_Total.push_back(k);
+#if defined(MESH_MASK_RANKED)
     for (int b=0; b<8; ++b) hist_Total[b][(k >> (b * 8)) & 0xFF]++;
+#endif
 
     if ((k >> kShift) & (1 << local_depth)) {
       keys_Move.push_back(k);
+#if defined(MESH_MASK_RANKED)
       for (int b=0; b < 8; ++b) hist_Move[b][(k >> (b*8)) & 0xFF]++;
-    } 
+#endif
+    }
   }
 
-	constexpr int kMaskCand = 8;
+#if defined(MESH_MASK_RANKED)
+	constexpr int kMaskCand = kDAMaskCandCap;
+#else
+	constexpr int kMaskCand = 1;
+#endif
+#if defined(MESH_MASK_RANKED)
 	uint32_t cnt_Total[64];
 	uint32_t cnt_Move[64];
+#endif
 	int prev_req_bits = -1;
-	uint64_t masks_Total[1] = {0};
+	uint64_t masks_Total[kMaskCand] = {0}; 
+	int n_active_Total = kMaskCand;      
 	size_t attempt_limit = 32;
 	size_t attempts = 0;
 
@@ -886,35 +1028,33 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 	size_t N_Total = keys_Total.size();
 	size_t N_Move = keys_Move.size();
 
-	// MaxLF and MinLF is user configuration (High MaxLF = memory efficient, Low MaxLF = performance)
 	size_t start_M = (size_t)ceil((double)N_Total / (kNumPairPerBucket * kTargetMaxLF));
 	size_t max_M = (size_t)ceil((double)N_Total / (kNumPairPerBucket * kTargetMinLF));
 
 	size_t hard_max_M = 1ULL << kMaxBucketBit;
 	size_t hard_min_M = 1ULL << kMinBucketBit;
 
-	if (start_M < hard_min_M) start_M = hard_min_M; 
-	if (max_M > hard_max_M) max_M = hard_max_M; 
+	if (start_M < hard_min_M) start_M = hard_min_M;
+	if (max_M > hard_max_M) max_M = hard_max_M;
 
-	// Mitigate resizing frequency
 	if (start_M >= current_M) {
-		// GROW: margin = natural steady-state growth ratio (1/LF - 1)
 		size_t margin = (size_t)(current_M * (1.0 / kTargetMaxLF - 1.0));
 		if (start_M == hard_max_M || (start_M - current_M) <= margin) {
 			goto SPLIT;
 		}
 	} else {
-		// SHRINK: tight 20% to accurately reclaim over-allocated memory
 		size_t margin = current_M * 0.2;
 		if ((current_M - start_M) <= margin) {
 			goto SPLIT;
 		}
 	}
 
+#if defined(MESH_MASK_RANKED)
 	AnalyzeBitCounts(hist_Total, cnt_Total);
 
 	int sorted_bits[64];
 	RankBits(cnt_Total, N_Total, sorted_bits);
+#endif
 
 	for (size_t M = start_M; M <= max_M; ++M) {
 		attempts++;
@@ -922,42 +1062,67 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 
 		int req_bits = CalculateRequiredBits(M);
 		if (req_bits != prev_req_bits) {
-			BuildMasksFromRank<kMaskCand>(sorted_bits, req_bits, masks_Total);
+#if defined(MESH_MASK_RANKED)
+			{
+				int total_combos = 0;
+				n_active_Total = DA_BuildSample(sorted_bits, req_bits, kDASampleC, kDACandBudget,
+				                                cur_hdr->segment_key, local_depth, masks_Total, &total_combos);
+#ifdef MESH_DA_DEBUG
+				fprintf(stderr, "[%s resize] req_bits=%d total_combinations=%d candidate_budget=%d evaluated_candidates=%d\n",
+				        MESH_MASK_SELECT_TAG, req_bits, total_combos, kDACandBudget, n_active_Total);
+#endif
+			}
+#elif defined(MESH_MASK_POSTFIX)
+			masks_Total[0] = BuildPostfixMask(req_bits, local_depth);
+#endif
 			prev_req_bits = req_bits;
 		}
 
-		int best = FindValidMaskForM<kMaskCand>(keys_Total, M, masks_Total, req_bits);
+		int best = FindValidMaskForM<kMaskCand>(keys_Total, M, masks_Total, req_bits, n_active_Total);
 		if (best != -1) {
 			return SegmentResizing(pool_addr, cur_hdr, next_hdr, cur_seg, hash_key, key, value, M, masks_Total[best]);
 		}
 	}
 
 SPLIT:
+#if defined(MESH_MASK_RANKED)
 	AnalyzeBitCounts(hist_Move, cnt_Move);
 
 	int sorted_bits_Split[64];
 	RankBits(cnt_Move, N_Move, sorted_bits_Split);
+#endif
 
-	// In the case of Split, a certain amount of free space is left in the target load factor.
-	// Normalize 0.7 - 0.3 into 1 - 0 (0.7 is ideally maximum load factor)
 	double kTolerance = get_tolerance(kTargetLF);
-	size_t start_M_Split = (size_t)ceil((double)N_Move / (kNumPairPerBucket * kTargetMaxLF * kTolerance)); 
+	size_t start_M_Split = (size_t)ceil((double)N_Move / (kNumPairPerBucket * kTargetMaxLF * kTolerance));
 	size_t max_M_Split = (size_t)ceil((double)N_Move / (kNumPairPerBucket * kTargetMinLF * kTolerance * 0.85));
 
 	if (start_M_Split < hard_min_M) start_M_Split = hard_min_M;
 	if (max_M_Split > hard_max_M) start_M_Split = hard_max_M;
 
 	int prev_split_bits = -1;
-	uint64_t smart_masks_Split[1] = {0};
+	uint64_t smart_masks_Split[kMaskCand] = {0}; 
+	int n_active_Split = kMaskCand;              
 
 	for (size_t M = start_M_Split; M <= max_M_Split; ++M) {
 		int split_req_bits = CalculateRequiredBits(M);
 		if (split_req_bits != prev_split_bits) {
-			BuildMasksFromRank<kMaskCand>(sorted_bits_Split, split_req_bits, smart_masks_Split);
+#if defined(MESH_MASK_RANKED)
+			{
+				int total_combos = 0;
+				n_active_Split = DA_BuildSample(sorted_bits_Split, split_req_bits, kDASampleC, kDACandBudget,
+				                                cur_hdr->segment_key, local_depth + 1, smart_masks_Split, &total_combos);
+#ifdef MESH_DA_DEBUG
+				fprintf(stderr, "[%s split ] req_bits=%d total_combinations=%d candidate_budget=%d evaluated_candidates=%d\n",
+				        MESH_MASK_SELECT_TAG, split_req_bits, total_combos, kDACandBudget, n_active_Split);
+#endif
+			}
+#elif defined(MESH_MASK_POSTFIX)
+			smart_masks_Split[0] = BuildPostfixMask(split_req_bits, local_depth + 1);
+#endif
 			prev_split_bits = split_req_bits;
 		}
 
-		int best = FindValidMaskForM<kMaskCand>(keys_Move, M, smart_masks_Split, split_req_bits);
+		int best = FindValidMaskForM<kMaskCand>(keys_Move, M, smart_masks_Split, split_req_bits, n_active_Split);
 		if (best != -1) {
 			return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, smart_masks_Split[best], M);
 		}
@@ -970,14 +1135,29 @@ SPLIT:
 
 	int split_req_bits = CalculateRequiredBits(fallback_M);
 	uint64_t masks_Split[kMaskCand];
-	GenerateCandidateMasks<kMaskCand>(cnt_Move, N_Move, split_req_bits, masks_Split);
+	int n_active_fb = kMaskCand;
+#if defined(MESH_MASK_RANKED)
+	{
+		int total_combos = 0;
+		n_active_fb = DA_BuildSample(sorted_bits_Split, split_req_bits, kDASampleC, kDACandBudget,
+		                             cur_hdr->segment_key, local_depth + 1, masks_Split, &total_combos);
+#ifdef MESH_DA_DEBUG
+		fprintf(stderr, "[%s fallbk] req_bits=%d total_combinations=%d candidate_budget=%d evaluated_candidates=%d\n",
+		        MESH_MASK_SELECT_TAG, split_req_bits, total_combos, kDACandBudget, n_active_fb);
+#endif
+	}
+#elif defined(MESH_MASK_POSTFIX)
+	masks_Split[0] = BuildPostfixMask(split_req_bits, local_depth + 1);
+	n_active_fb = 1;
+#endif
 
-  int best = FindValidMaskForM<kMaskCand>(keys_Move, current_M, masks_Split, split_req_bits);
+  int best = FindValidMaskForM<kMaskCand>(keys_Move, current_M, masks_Split, split_req_bits, n_active_fb);
   if (best != -1) {
 		return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, masks_Split[best], fallback_M);
 	} else {
 		return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, NO_MASK, fallback_M);
 	}
+#endif // MESH_SMO_SPLIT_ONLY
 }
 
 template <typename K, typename V>
@@ -1216,6 +1396,7 @@ template <typename K, typename V>
 		if (global_depth < (local_depth + 1)) {
 			/* Need Directory Expansion (Act like doubling) */
 			if (CAS(&power_of_2_, &global_depth, global_depth + 1)) {
+				pool_addr->persist((char *)&power_of_2_, sizeof(size_t));
 				assert(segment_size() <= kMaxSegmentSize);
 			}
 		}
@@ -1239,6 +1420,8 @@ template <typename K, typename V>
 					false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
 					sub_directories = static_cast<struct Directory *>(expected);
 				}
+				/* If want directory persisted, enable the below code. But, directory can recover through head segment */
+				pool_addr->persist((char *)&cur_directories.data, sizeof(uintptr_t));
 			}
 			directories = sub_directories;
 		}
@@ -1252,9 +1435,16 @@ template <typename K, typename V>
 				segments = static_cast<Header_ptr* >(expected);
 			}
 		}
+		
+		/* If want directory persisted, enable the below code. But, directory can recover through head segment */
+		pool_addr->persist((char *)&cur_directory.data, sizeof(uintptr_t));
+
 		void* expected = nullptr;
 		__atomic_compare_exchange_n(&segments[segment_index % kDirectorySize], &expected, split_hdr, 
 			false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+
+		/* If want directory persisted, enable the below code. But, directory can recover through head segment */
+		pool_addr->persist((char *)&segments[segment_index  % kDirectorySize], sizeof(uintptr_t));
 	}
 
 	template <typename K, typename V>
@@ -1334,6 +1524,126 @@ float MESH<K, V>::Utilization(void) {
 	}
 
 template <typename K, typename V>
+void MESH<K, V>::CountDirectoryNodes(struct Directory* directories, int level,
+                                     size_t& dir_nodes, size_t& leaf_arrays) {
+	if (level < kMaxLevel - 2) {
+		for (int i = 0; i < kDirectorySize; ++i) {
+			struct Directory* sub = directories[i].get_sub_directories();
+			if (sub != nullptr) {
+				dir_nodes += 1;
+				CountDirectoryNodes(sub, level + 1, dir_nodes, leaf_arrays);
+			}
+		}
+	} else {
+		for (int i = 0; i < kDirectorySize; ++i)
+			if (directories[i].get_sub_segments() != nullptr)
+				leaf_arrays += 1;
+	}
+}
+
+template <typename K, typename V>
+double MESH<K, V>::Space_Utilization(void) {
+	using HeaderT = struct Header<K, V>;
+	constexpr size_t kHeaderMetaBytes = __builtin_offsetof(HeaderT, stash);
+	constexpr size_t kStashBytes      = sizeof(Pair) * kNumPairPerBucket * 4;
+	constexpr size_t kHeaderPadBytes  = sizeof(HeaderT) - kHeaderMetaBytes - kStashBytes;
+
+	size_t data_count   = 0;
+	size_t node_count   = 0;
+	size_t slot_bytes   = 0;
+	size_t meta_bytes   = 0;
+	size_t pad_bytes    = 0;
+	size_t segment_cnt  = 0;
+
+	/* Directory footprint */
+	size_t dir_nodes   = 1; // rootDir_ itself
+	size_t leaf_arrays = 0;
+	CountDirectoryNodes(rootDir_, 0, dir_nodes, leaf_arrays);
+	size_t dir_bytes = dir_nodes * kDirectorySize * sizeof(struct Directory) +
+	                   leaf_arrays * kDirectorySize * sizeof(Header_ptr);
+
+	/* Traverse from head segment to tail segment */
+	int level = 1;
+	struct Directory* directories = rootDir_;
+	while (level++ <= kMaxLevel - 2) {
+		struct Directory* sub_directories;
+		sub_directories = (struct Directory *)directories[0].data;
+		directories = sub_directories;
+	}
+	Header_ptr* header_ptr = (Header_ptr* )directories[0].data;
+
+	struct Header<K, V>* head_segment = (struct Header<K, V> *)header_ptr[0];
+	struct Header<K, V>* cur_segment = head_segment;
+	while (cur_segment != nullptr) {
+		uint16_t current_M = GetBucketBit(cur_segment->seg_slot[cur_segment->shadow_ptr]);
+		struct Bucket* cur_buckets = reinterpret_cast<struct Bucket *>(get_pointer(cur_segment->seg_slot[cur_segment->shadow_ptr]));
+
+		segment_cnt += 1;
+		node_count  += ((current_M + 4) * kNumPairPerBucket);
+		slot_bytes  += ((size_t)(current_M + 4) * kNumPairPerBucket * sizeof(Pair));
+		meta_bytes  += kHeaderMetaBytes;
+		pad_bytes   += kHeaderPadBytes;
+
+		for (int i = 0; i < current_M; ++i) {
+			for (int j = 0; j < kNumPairPerBucket; ++j) {
+				K targetKey = __atomic_load_n(&cur_buckets[i].data[j].key, __ATOMIC_RELAXED);
+				if (targetKey != EMPTY) { data_count += 1; }
+			}
+		}
+		for (int i = 0; i < 4 * kNumPairPerBucket; ++i) {
+			K targetKey = __atomic_load_n(&cur_segment->stash[i].key, __ATOMIC_RELAXED);
+			if (targetKey != EMPTY) { data_count += 1; }
+		}
+		cur_segment = cur_segment->get_next();
+	}
+
+	size_t valid_bytes = data_count * sizeof(Pair);
+	size_t total_bytes = slot_bytes + meta_bytes + dir_bytes;
+
+#ifdef MESH_SPACE_BREAKDOWN
+	fprintf(stderr,
+	        "# space: segments:%zu entries:%zu/%zu valid:%zuB slots:%zuB "
+	        "seg_meta:%zuB dir:%zuB (nodes:%zu leaves:%zu) hdr_pad:%zuB "
+	        "entry_util:%.6f space_util:%.6f space_util_with_pad:%.6f\n",
+	        segment_cnt, data_count, node_count, valid_bytes, slot_bytes, meta_bytes,
+	        dir_bytes, dir_nodes, leaf_arrays, pad_bytes,
+	        node_count ? (double)data_count / node_count : 0.0,
+	        total_bytes ? (double)valid_bytes / total_bytes : 0.0,
+	        (total_bytes + pad_bytes) ? (double)valid_bytes / (total_bytes + pad_bytes) : 0.0);
+#endif
+
+	if (total_bytes == 0) return 0.0;
+	return (double)valid_bytes / (double)total_bytes;
+}
+
+template <typename K, typename V>
+double MESH<K, V>::Average_Segment_Size(void) {
+		int level = 1;
+		struct Directory* directories = rootDir_;
+		while (level++ <= kMaxLevel - 2) {
+			struct Directory* sub_directories;
+			sub_directories = (struct Directory *)directories[0].data;
+			directories = sub_directories;
+		}
+		Header_ptr* header_ptr = (Header_ptr* )directories[0].data;
+
+		struct Header<K, V>* head_segment = (struct Header<K, V> *)header_ptr[0];
+		struct Header<K, V>* cur_segment = head_segment;
+
+		size_t segment_count = 0;
+		size_t total_entries = 0;
+		while (cur_segment != nullptr) {
+			uint64_t current_M = GetBucketBit(cur_segment->seg_slot[cur_segment->shadow_ptr]);
+			total_entries += current_M * kNumPairPerBucket;
+			segment_count += 1;
+			cur_segment = cur_segment->get_next();
+		}
+		if (segment_count == 0) return 0.0;
+		double avg_entries = (double)total_entries / (double)segment_count;
+		return avg_entries * (double)sizeof(Pair); // average segment size in bytes
+	}
+
+template <typename K, typename V>
 float MESH<K, V>::Memory_Usage(void) {
 		Directory* directories = rootDir_;
 		Directory* node_stack[kMaxLevel];
@@ -1356,14 +1666,12 @@ float MESH<K, V>::Memory_Usage(void) {
 
 
 			if (entry_idx == 0) {
-				/* To include directory usage, enable this code */
-				//total_bytes += sizeof(uintptr_t) * kDirectorySize;
+				total_bytes += sizeof(Directory) * kDirectorySize;
 				if (directory_level == kMaxLevel - 2) {
 					for (int i = 0; i < kDirectorySize; ++i) {
 						Header_ptr* header_ptr = (Header_ptr*)directories[i].data;
 						if (header_ptr != nullptr) {
-							/* To include directory usage, enable this code */
-							//total_bytes += sizeof(uintptr_t) * kDirectorySize; 
+							total_bytes += sizeof(Header_ptr) * kDirectorySize;
 						}
 					}
 					if (directory_level == 0) break; 
@@ -1411,7 +1719,7 @@ float MESH<K, V>::Memory_Usage(void) {
     while (cur_segment != nullptr) {
       uint16_t current_M = GetBucketBit(cur_segment->seg_slot[cur_segment->shadow_ptr]);
       struct Bucket* cur_buckets = reinterpret_cast<struct Bucket *>(get_pointer(cur_segment->seg_slot[cur_segment->shadow_ptr]));
-			total_bytes += (current_M + 4) * kNumPairPerBucket * sizeof(Pair);
+			total_bytes += sizeof(struct Header<K, V>) + (size_t)current_M * kNumPairPerBucket * sizeof(Pair);
       cur_segment = cur_segment->get_next();
     }
 

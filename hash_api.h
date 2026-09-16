@@ -7,6 +7,7 @@
 
 #include <string>
 #include <cstdint>
+#include <atomic>
 
 struct ThreadMetrics {
     uint64_t smo_ns    = 0;
@@ -18,7 +19,7 @@ std::string index_pool_name     = "/mnt/pmem/hash/";
 std::string devdax_pool_name    = "/dev/dax1.0";
 
 // ── CXL NUMA node configuration (change here to affect all implementations) ──
-static const int CXL_NODES[]    = {2,3,4,5};
+static const int CXL_NODES[]    = {0};
 static const int CXL_NUM_NODES  = sizeof(CXL_NODES) / sizeof(CXL_NODES[0]);
 
 /* ───────────────────────────── MESH ───────────────────────────── */
@@ -36,12 +37,12 @@ public:
         sz = 1024;
 #endif
         pm_pool = new SharedAllocator(pool_size, CXL_NODES, CXL_NUM_NODES);
-        std::cout << "Pool Start Address: " << pm_pool
+        std::cerr << "Pool Start Address: " << pm_pool
                   << " with " << CXL_NUM_NODES << " numa nodes" << std::endl;
         mesh = new MESH<size_t, const char *>();
-        std::cout << "HashTable Initializing.." << std::endl;
+        std::cerr << "HashTable Initializing.." << std::endl;
         mesh->initHashTable(pm_pool, sz);
-        std::cout << "HashTable Initialized" << std::endl;
+        std::cerr << "HashTable Initialized" << std::endl;
     }
 
     ~hash_api() {}
@@ -66,7 +67,11 @@ public:
     }
     void wait() {}
     float load_factor() { return mesh->Utilization(); }
-    //float load_factor() { return mesh->Memory_Usage(); }
+    double memory_usage() { return mesh->Memory_Usage(); }
+    uint64_t total_migrations() { return 0; }
+    uint64_t smo_event_count() { return 0; }
+    uint64_t mask_gen_total_ns() { return 0; }
+    double mask_gen_avg_ns() { return 0.0; }
 };
 #endif  // MESHT
 
@@ -86,12 +91,12 @@ public:
 #endif
         size_t init_depth = 8;
         pm_pool = new SharedAllocator(pool_size, CXL_NODES, CXL_NUM_NODES);
-        std::cout << "Pm Pool Start Address: " << pm_pool
+        std::cerr << "Pm Pool Start Address: " << pm_pool
                   << " with " << CXL_NUM_NODES << " numa nodes" << std::endl;
         seph = new steph_ns::steph<varlen_kv>();
-        std::cout << "HashTable Initializing.." << std::endl;
+        std::cerr << "HashTable Initializing.." << std::endl;
         seph->initialize(pm_pool, init_depth, pool_size, 0);
-        std::cout << "HashTable Initialized" << std::endl;
+        std::cerr << "HashTable Initialized" << std::endl;
     }
 
     ~hash_api() {}
@@ -131,6 +136,7 @@ public:
     }
     void wait() {}
     float load_factor() { return seph->getNumber(); }
+    double memory_usage() { return 0.0; } // not implemented for SEPH
 };
 #endif  // SEPHT
 
@@ -194,6 +200,7 @@ public:
     }
     void wait() {}
     float load_factor() { return cceh->getNumber(); }
+    double memory_usage() { return 0.0; } // not implemented for CCEH
 };
 #endif  // CCEHT
 
@@ -258,6 +265,7 @@ public:
     }
     void wait() {}
     float load_factor() { return dash->getNumber(); }
+    double memory_usage() { return 0.0; } // not implemented for Dash
 };
 #endif  // DASHT
 
@@ -309,6 +317,7 @@ public:
     }
     void wait() {}
     float load_factor() { return pea->getNumber(); }
+    double memory_usage() { return 0.0; } // not implemented for Pea
 };
 #endif  // PEAT
 
@@ -385,6 +394,7 @@ public:
     }
     void wait() {}
     double load_factor() { map->capacity(); return 0.0; }
+    double memory_usage() { return 0.0; } // not implemented for CLevel
 };
 #endif  // CLEVELT
 
@@ -400,7 +410,7 @@ public:
 
     hash_api(size_t thread_num = 1) {
         pm_pool = new SharedAllocator(pool_size, CXL_NODES, CXL_NUM_NODES);
-        std::cout << "Pool Start Address: " << pm_pool
+        std::cerr << "Pool Start Address: " << pm_pool
                   << " with " << CXL_NUM_NODES << " numa nodes" << std::endl;
         rsoh = new LockFreeHashTable<size_t, const char *>(pm_pool, init_level);
     }
@@ -423,5 +433,130 @@ public:
     }
     void wait() {}
     float load_factor() { return 0.0f; }
+    double memory_usage() { return 0.0; } // not implemented for RSOH
 };
 #endif  // RSOH
+
+/* ───────────────────────────── SHARD (CXL port) ─────────────────────────── */
+#ifdef SHARDT
+#define SDS_USE_CXL
+#include "third/SHARD/shard.cpp"
+
+class hash_api {
+public:
+    RemoteShard *shard;
+
+    hash_api(size_t thread_num = 1) {
+        JsonConfig config = JsonConfig::empty_dict("<hash_api SHARDT config>");
+        JsonConfig servers = JsonConfig::empty_array("<memory_servers>");
+        JsonConfig entry = JsonConfig::empty_dict("<memory_servers[0]>");
+        entry.insert_int64("numa_node", CXL_NODES[0]);
+        servers.push_back_dict(entry);
+        config.insert_array("memory_servers", servers);
+        config.insert_uint64("capacity", pool_size / (1024 * 1024)); // MB
+        config.insert_uint64("client_num", 1);
+        config.insert_uint64("nr_threads", thread_num);
+        config.insert_uint64("tasks_per_thread", 1);
+        config.insert_int64("total_tasks", (int64_t) thread_num);
+
+        CxlNode &node = CxlRegistry::Get().get_or_create((node_t) 0, CXL_NODES[0], pool_size);
+        int rc = RemoteShard::Setup(config, node);
+        assert(!rc);
+        std::cerr << "Pool Start Address (node " << CXL_NODES[0] << ")" << std::endl;
+
+        shard = new RemoteShard(config, (int) thread_num);
+        std::cerr << "HashTable Initialized" << std::endl;
+    }
+
+    ~hash_api() {}
+    std::string hash_name() { return "SHARD"; }
+
+    static std::string raw_key(size_t key) {
+        return std::string(reinterpret_cast<const char *>(&key), sizeof(key));
+    }
+
+    bool find(size_t key) {
+        std::string value;
+        return shard->search(raw_key(key), value) == 0;
+    }
+    bool insert(size_t key, size_t value_len, char *value, int tid = 0,
+                int *r = nullptr, ThreadMetrics *metric = nullptr) {
+        return shard->insert(raw_key(key), std::string(value, value_len)) == 0;
+    }
+    bool update(size_t key, size_t value_len, char *value, int tid = 0,
+                int *r = nullptr) {
+        return shard->update(raw_key(key), std::string(value, value_len)) == 0;
+    }
+    bool erase(size_t key, int tid = 0) {
+        shard->remove(raw_key(key));
+        return true;
+    }
+    void wait() {}
+    float load_factor() { return (float) shard->load_factor(); }
+    double memory_usage() { return shard->memory_usage(); }
+};
+#endif  // SHARDT
+
+/* ───────────────────────────── RACE (CXL port) ──────────────────────────── */
+#ifdef RACET
+#include "third/RACE/hash.cc"
+#include "third/RACE/race_cxl.cc"
+
+class hash_api {
+public:
+    RACE_CXL::CxlNode *node;
+    uint64_t capacity;
+    uint64_t num_threads;
+    std::atomic<uint64_t> next_tid{0};
+
+    hash_api(size_t thread_num = 1) {
+        capacity = pool_size;
+        num_threads = thread_num;
+        node = new RACE_CXL::CxlNode(CXL_NODES[0], capacity);
+        RACE_CXL::Client::Init(*node, 0);
+        std::cerr << "Pool Start Address (node " << CXL_NODES[0] << ")" << std::endl;
+        std::cerr << "HashTable Initialized" << std::endl;
+    }
+
+    ~hash_api() {}
+    std::string hash_name() { return "RACE"; }
+
+    static constexpr uint64_t kSlotMultiplier = 4;
+    RACE_CXL::Client *get_client() {
+        thread_local RACE_CXL::Client *cli = nullptr;
+        if (!cli) {
+            uint64_t my_tid = next_tid.fetch_add(1);
+            uint64_t slots = kSlotMultiplier * num_threads;
+            assert(my_tid < slots);
+            cli = new RACE_CXL::Client(*node, 0, capacity, slots, my_tid);
+        }
+        return cli;
+    }
+
+    bool find(size_t key) {
+        char vbuf[64];
+        RACE_CXL::Slice k{sizeof(key), (char *) &key};
+        RACE_CXL::Slice v{0, vbuf};
+        return get_client()->search(&k, &v);
+    }
+    bool insert(size_t key, size_t value_len, char *value, int tid = 0,
+                int *r = nullptr, ThreadMetrics *metric = nullptr) {
+        RACE_CXL::Slice k{sizeof(key), (char *) &key};
+        RACE_CXL::Slice v{value_len, value};
+        return get_client()->insert(&k, &v);
+    }
+    bool update(size_t key, size_t value_len, char *value, int tid = 0,
+                int *r = nullptr) {
+        RACE_CXL::Slice k{sizeof(key), (char *) &key};
+        RACE_CXL::Slice v{value_len, value};
+        return get_client()->update(&k, &v);
+    }
+    bool erase(size_t key, int tid = 0) {
+        RACE_CXL::Slice k{sizeof(key), (char *) &key};
+        return get_client()->remove(&k);
+    }
+    void wait() {}
+    float load_factor() { return get_client()->Utilization(); }
+    double memory_usage() { return get_client()->Memory_Usage(); }
+};
+#endif  // RACET

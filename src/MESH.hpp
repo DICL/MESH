@@ -88,7 +88,7 @@ class TableReclaimer;
 struct Directory;
 
 template <typename K, typename V>
-struct Header; 
+struct Header;
 
 struct Segment;
 struct Bucket;
@@ -113,13 +113,13 @@ struct Bucket {
 
 template <typename K, typename V>
 struct Header {
-	Header() 
+	Header()
 	: segment_key(0),
 		next(nullptr),
 		dbl_rsh_idx(-1),
 		spl_rsh_idx(-1),
 		rehash_depth(0)
-		
+
 	{}
 
 	/* Reverse the bits of given hash key */
@@ -132,7 +132,7 @@ struct Header {
            reverse8bits_[(hash >> 40) & 0xff] << 16 |
            reverse8bits_[(hash >> 48) & 0xff] << 8 |
            reverse8bits_[(hash >> 56) & 0xff];
-  }   
+  }
 
   void initialize(SharedAllocator* pool_addr, size_t seg_key, uint32_t local_depth) {
   	segment_key = seg_key;
@@ -144,7 +144,7 @@ struct Header {
 		for (int i = 0; i < 2; i++) {
 			seg_slot[i] = 0;
 			mask_slot[i] = 0;
-		} 
+		}
 		shadow_ptr = 0;
 		seg_slot[shadow_ptr] = packing_segment((uint64_t)buckets, (1 << kDefaultBucketBit));
 		mask_slot[shadow_ptr] = UINT64_MAX;
@@ -155,7 +155,7 @@ struct Header {
 		}
 	}
 
-	void initialize(SharedAllocator* pool_addr, size_t seg_key, uint32_t local_depth, 
+	void initialize(SharedAllocator* pool_addr, size_t seg_key, uint32_t local_depth,
 		uint64_t bucket_length, uint64_t mask) {
 		segment_key = seg_key;
 		next.store((struct Header<K, V>* )packing(reinterpret_cast<uint64_t>(next.load()), local_depth));
@@ -166,10 +166,10 @@ struct Header {
 		for (int i = 0; i < 2; i++) {
 			seg_slot[i] = 0;
 			mask_slot[i] = 0;
-		} 
+		}
 		shadow_ptr = 0;
 		seg_slot[shadow_ptr] = packing_segment((uint64_t)buckets, bucket_length);
-		if (mask == NO_MASK) { 
+		if (mask == NO_MASK) {
 			mask_slot[shadow_ptr] = UINT64_MAX;
 		} else {
 			mask_slot[shadow_ptr] = mask;
@@ -206,7 +206,7 @@ struct Header {
 			stash[i].value = nullptr;
 		}
 	}
-	
+
 
 	bool Less (struct Header* header, K search_key, bool isRead) {
 		size_t local_depth = header->GetLocalDepth(reinterpret_cast<uint64_t>(header->next.load()));
@@ -239,11 +239,11 @@ struct Header {
 
   uint64_t get_pointer(uint64_t offset) {
     return offset & 0x0000ffffffffffff;
-  }         
-            
+  }
+
   struct Header* get_next() {
     return (struct Header<K, V> *)(get_pointer(reinterpret_cast<uint64_t>(next.load(std::memory_order_relaxed))));
-  }         
+  }
 
   uint64_t packing(uint64_t offset, uint64_t local_depth) {
   	return offset & 0x0000ffffffffffff | (local_depth << 48);
@@ -255,7 +255,7 @@ struct Header {
 
   uint64_t packing_segment(uint64_t offset, uint64_t bucket_bit) {
     return offset & 0x0000ffffffffffff | (bucket_bit << 48);
-  } 
+  }
 
 	uint64_t GetBucketBit(uint64_t offset) {
 		return (offset & 0xffff000000000000) >> 48;
@@ -272,15 +272,15 @@ struct Header {
 /* Reclaimer Function */
   bool is_marked_reference(uint64_t next) const {
     return (reinterpret_cast<unsigned long>(next) & 0x1) == 0x1;
-  }                                    
-                                       
+  }
+
   uint64_t get_marked_reference(uint64_t next) const {
     return reinterpret_cast<uint64_t>(reinterpret_cast<unsigned long>(next) | 0x1);
-  }                                    
-                                       
+  }
+
   uint64_t get_unmarked_reference(uint64_t next) const {
     return reinterpret_cast<uint64_t>(reinterpret_cast<unsigned long>(next) & ~0x1);
-  }                 
+  }
 
 /* API */
 	bool InsertKV(SharedAllocator* pool_addr, HashKey hash_key, K key, V value);
@@ -355,6 +355,9 @@ public:
 /* Measure Load Factor */
 	float Utilization(void);
 	float Memory_Usage(void);
+	double Space_Utilization(void);
+	double Average_Segment_Size(void);
+	void CountDirectoryNodes(struct Directory* directories, int level, size_t& dir_nodes, size_t& leaf_arrays);
 /* For Debug */
 	void FindAnyway(K find_key);
 
@@ -389,7 +392,7 @@ private:
 
 	struct Header<K, V>* GetSegmentHeadByIndex(SegmentIndex segment_index);
 	struct Header<K, V>* GetSegmentHeadByIndexRecursive(SegmentIndex segment_index, int level, struct Directory* directories);
-	
+
 	struct Header<K, V>* GetSegmentHeadByHash(SharedAllocator *pool_addr, HashKey hash) {
 		SegmentIndex segment_index = (hash & (segment_size() -1));
 		struct Header<K, V>* head = GetSegmentHeadByIndex(segment_index);
@@ -400,7 +403,7 @@ private:
 		}
 		return head;
 	}
-	
+
   HashKey Reverse(HashKey hash) const {
     return reverse8bits_[hash & 0xff] << 56 |
            reverse8bits_[(hash >> 8) & 0xff] << 48 |
@@ -413,7 +416,7 @@ private:
   }
 
 	bool Less(struct Header<K, V>* header, K search_key, bool isRead) {
-		size_t local_depth;	
+		size_t local_depth;
 		local_depth = header->GetLocalDepth(reinterpret_cast<uint64_t>(header->next.load()));
 
 		SegmentIndex idx = header->segment_key & ((1 << local_depth) - 1);
@@ -431,11 +434,11 @@ private:
   bool Equals(struct Header<K, V>* header, K search_key, bool isRead) {
   	size_t local_depth;
   	local_depth = header->GetLocalDepth(reinterpret_cast<uint64_t>(header->next.load()));
-		
+
 
 		SegmentIndex idx = header->segment_key & ((1 << local_depth) - 1);
 		SegmentIndex h_idx = search_key & ((1 << local_depth) -1);
-		
+
 		if (idx != h_idx) { return false; }
 		else { return true; }
 	}
@@ -443,38 +446,38 @@ private:
   uint64_t packing(uint64_t offset, uint64_t local_depth) {
     return offset & 0x0000ffffffffffff | (local_depth << 48);
   }
- 
+
   uint64_t GetLocalDepth(uint64_t offset) {
     return (offset & 0xffff000000000000) >> 48;
   }
- 
+
   uint64_t packing_segment(uint64_t offset, uint64_t bucket_bit) {
     return offset & 0x0000ffffffffffff | (bucket_bit << 48);
   }
- 
+
  uint64_t GetBucketBit(uint64_t offset) {
     return (offset & 0xffff000000000000) >> 48;
   }
 
   uint64_t GetSegmentMask(uint64_t offset) {
     return (offset & 0x0fff000000000000) >> 48;
-  }   
+  }
 
   uint64_t SetSegmentMask(uint16_t entryNum) {
     return ((1 << (entryNum -1)) -1) | (1 << entryNum);
   }
- 
+
   bool CheckSegmentMask(uint64_t offset) {
     return (offset & 0x00ff000000000000) == 0 ? false : true;
   }
- 
+
   bool is_marked_reference(uint64_t next) const {
     return (reinterpret_cast<unsigned long>(next) & 0x1) == 0x1;
   }
   uint64_t get_marked_reference(uint64_t next) const {
     return reinterpret_cast<uint64_t>(reinterpret_cast<unsigned long>(next) | 0x1);
   }
- 
+
   uint64_t get_unmarked_reference(uint64_t next) const {
     return reinterpret_cast<uint64_t>(reinterpret_cast<unsigned long>(next) & ~0x1);
   }

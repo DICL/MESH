@@ -52,12 +52,12 @@ UserAllocator::UserAllocator(size_t pool_size, const int* numa_nodes, int num_no
 	}
 
 	numa_set_interleave_mask(nodes_mask);
-	std::cout << "NUMA Interleaved Policy Enabled" << std::endl;
-	std::cout << "Memory Pool Allocation on going.." << std::endl;
+	std::cerr << "NUMA Interleaved Policy Enabled" << std::endl;
+	std::cerr << "Memory Pool Allocation on going.." << std::endl;
 
 	mem_pool = numa_alloc_interleaved_subset(pool_size, nodes_mask);
 
-	std::cout << "Memory Pool Allocation Done" << std::endl;
+	std::cerr << "Memory Pool Allocation Done" << std::endl;
 	if (!mem_pool) {
 		numa_set_localalloc();
 		numa_free_nodemask(nodes_mask);
@@ -76,6 +76,14 @@ UserAllocator::~UserAllocator() {
 }
 
 void UserAllocator::persist(char* addr, size_t size, bool fence) {
+#ifdef DISABLE_PM_PERSIST
+	// Treat the pool as plain (non-persistent) memory: skip clflush/mfence entirely.
+	// For comparisons against baselines with no PM crash-consistency of their own
+	// (e.g. SHARD, which never calls clflush/clwb anywhere), leaving this on would
+	// charge MESH for durability work the other side isn't doing.
+	(void)addr; (void)size; (void)fence;
+	return;
+#endif
 	volatile char* ptr = (char *)((unsigned long)addr & (~(kCacheLineSize - 1)));
 #ifdef UTILIZATION
 	{

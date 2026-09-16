@@ -223,8 +223,8 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
         infile_load >> op >> key >> value_len;
         if (!op.size()) continue;
         if (op.size() && op.compare(insert) != 0) {
-            std::cout << "READING LOAD FILE FAIL!" << std::endl;
-            std::cout << op << std::endl;
+            std::cerr << "READING LOAD FILE FAIL!" << std::endl;
+            std::cerr << op << std::endl;
             return;
         }
         init_keys[count] = key;
@@ -233,7 +233,16 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
     }
     LOAD_SIZE = count;
     infile_load.close();
-    printf("Loaded %lu keys for initialing. \n", LOAD_SIZE);
+    fprintf(stderr, "Loaded %lu keys for initialing. \n", LOAD_SIZE);
+#ifdef LOAD_FACTOR
+    // Cap the epoch count to what the load file actually populated -- the
+    // default (300 * 1e6 = 300M) silently overruns `init_keys` past LOAD_SIZE
+    // for any smaller workload, feeding zero-valued keys into every later
+    // epoch (the vector value-initializes) and, for structures whose split
+    // decision depends on the actual key distribution, walking straight into
+    // a degenerate repeated-single-key insert storm.
+    LOAD_FACTOR_ITERATION = LOAD_SIZE / LOAD_FACTOR_UNIT;
+#endif
 
     std::ifstream infile_run(run_data);
     count = 0;
@@ -261,17 +270,17 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
         count++;
     }
     RUN_SIZE = count;
-    std::cout << "Run Size: " << RUN_SIZE << std::endl;
+    std::cerr << "Run Size: " << RUN_SIZE << std::endl;
 
-    printf("Loaded %d keys for running.\n", count);
+    fprintf(stderr, "Loaded %d keys for running.\n", count);
     Timer tr;
     tr.start();
-#ifdef PEAT
+#if defined(PEAT) || defined(SHARDT) || defined(RACET)
     h = new hash_api(num_thread);
 #else
     h = new hash_api();
 #endif
-    printf("hash: %s %.1f ms.\n", h->hash_name().c_str(),
+    fprintf(stderr, "hash: %s %.1f ms.\n", h->hash_name().c_str(),
             (double)tr.elapsed<std::chrono::milliseconds>());
 
     /* Load Phase */
@@ -308,8 +317,15 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
                                   (int *)(kv_pool[LOAD_FACTOR_UNIT * i + j]));
                     }
                 }
-                printf("%lf\n", h->load_factor());
+                printf("%lf %lf\n", h->load_factor(), h->memory_usage());
             }
+#ifdef MESHT
+            fprintf(stderr, "TOTAL_MIGRATIONS %lu\n", h->total_migrations());
+            fprintf(stderr, "MASK_GEN_AVG_NS %lf\n", h->mask_gen_avg_ns());
+#endif
+            fflush(stdout); // stdout is fully buffered when redirected to a file;
+                             // std::abort() skips normal exit-time flushing, which
+                             // silently dropped the last epoch's line without this.
             std::abort();
 #endif
 
@@ -334,9 +350,9 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
         }
 #endif /* SEPHT(ifdef) */
 
-        printf("[Cache Clearing and Environment Setup]\n");
-        printf("[Physical Core: %d]\t [Logical Core: %d]\n", PHYSICAL_CORE, PHYSICAL_CORE * HYPER_THREADING);
-        printf("[L2 Cache: %d MiB]\t [L3 Cache: %d MiB]\n", L2_CACHE, L3_CACHE);
+        fprintf(stderr, "[Cache Clearing and Environment Setup]\n");
+        fprintf(stderr, "[Physical Core: %d]\t [Logical Core: %d]\n", PHYSICAL_CORE, PHYSICAL_CORE * HYPER_THREADING);
+        fprintf(stderr, "[L2 Cache: %d MiB]\t [L3 Cache: %d MiB]\n", L2_CACHE, L3_CACHE);
 
 #ifndef FAST_CLEAR_CACHE
         {
@@ -406,7 +422,7 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
         }
 
         auto t = sw.elapsed<std::chrono::milliseconds>();
-        printf("Throughput: load, %f Mops/s\n",
+        fprintf(stderr, "Throughput: load, %f Mops/s\n",
             (LOAD_SIZE / 1000000.0) / (t / 1000.0));
     }
 
@@ -504,7 +520,7 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
         h->wait();
     };
 
-    printf("Cache Clearing...\n");
+    fprintf(stderr, "Cache Clearing...\n");
 #ifndef FAST_CLEAR_CACHE
     {
         std::vector<std::thread> initializers;
@@ -669,14 +685,17 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
 #endif
     auto t = sw.elapsed<std::chrono::milliseconds>();
 
-    printf("Throughput: run, %f Mops/s\n",
+    fprintf(stderr, "Throughput: run, %f Mops/s\n",
             ((RUN_SIZE * 1.0) / 1000000) / (t / 1000.0));
 
-    printf("Average Latency (throughput-derived, single-thread only): %f nsec\n",
+    fprintf(stderr, "Average Latency (throughput-derived, single-thread only): %f nsec\n",
             (t * 1000000.0) / (RUN_SIZE * 1.0));
+
+    fprintf(stderr, "Total elapsed (run phase, ms): %f\n", (double) t);
 
 #ifdef LOAD_FACTOR
     h->load_factor();
+    h->memory_usage();
 #endif
 #endif
 #ifdef LATENCY
@@ -697,7 +716,7 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
     }
     printf("%zu 1.000000\n", latency_all[sz - 1]);
 
-    cout << "Latency (per-op avg): " << avg << " ns\n"
+    cerr << "Latency (per-op avg): " << avg << " ns\n"
          << "\t0 "       << latency_all[0]                     << "\n"
          << "\t25% "     << latency_all[size_t(0.25   * sz)]   << "\n"
          << "\t50% "     << latency_all[size_t(0.5    * sz)]   << "\n"
@@ -715,7 +734,7 @@ void run_test(workload_type wlt, int num_thread, std::string load_data,
 int main(int argc, char **argv) {
     bool recovery = false;
     bool init_pool = false;
-    printf("workload: %s, threads: %s\n", argv[1], argv[2]);
+    fprintf(stderr, "workload: %s, threads: %s\n", argv[1], argv[2]);
     if (argv[3] != nullptr) { init_pool = true; }
     std::string workload = argv[1];
     workload_type wlt;
@@ -920,6 +939,8 @@ int main(int argc, char **argv) {
 
 #ifdef PEAT
         h = new hash_api(1);
+#elif defined(SHARDT) || defined(RACET)
+        h = new hash_api(num_workers);
 #else
         h = new hash_api();
 #endif
