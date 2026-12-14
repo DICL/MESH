@@ -119,8 +119,6 @@ To generate all workloads used by the scripts at once, run `cd Synthetic && ./au
 | 14 | Latency vs. RDMA-based indexes | `latency_single_thread.sh --group rdma` | CMM-H |
 | 15 | Scalability vs. RDMA-based indexes | `throughput_thread_sweep.sh --group rdma` | CMM-H |
 
-Figures 2 and 3 (motivation) are not included.
-
 ### Common Script Options
 
 All scripts are under `scripts/` and print results to stdout/stderr (no plotting). Each script builds the binaries it needs and skips, with a warning, any that fail to build in the current environment (e.g., CLevel if `lib/libClevel.a` is not present).
