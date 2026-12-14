@@ -18,7 +18,10 @@ CLEVEL_F := $(CXXFLAGS) -DCLEVELT \
     -I./third/CLevel/src/common -I./third/CLevel -I./third/CLevel/src
 
 # ── PCM / bandwidth ──────────────────────────────────────────────────────────
-PCM_DIR := /home/smrc/pcm
+# Intel PCM (https://github.com/intel/pcm), built separately -- not vendored
+# in this repo. Override with `make PCM_DIR=/path/to/pcm` (or `export
+# PCM_DIR=...`) if it's not at the default path. See LIBPCM below / README.
+PCM_DIR ?= /home/smrc/pcm
 PCM     := -I$(PCM_DIR) -L$(PCM_DIR)
 #BANDWIDTH_FLAG := -DBANDWIDTH
 BANDWIDTH_FLAG :=
@@ -120,7 +123,11 @@ $(BIN_DIR):
 
 LIBPCM:
 	@test -f $(PCM_DIR)/libPCM.a || \
-		(echo "ERROR: $(PCM_DIR)/libPCM.a not found. Build PCM in $(PCM_DIR) first." && exit 1)
+		(echo "ERROR: $(PCM_DIR)/libPCM.a not found." && \
+		 echo "  Clone and build Intel PCM (https://github.com/intel/pcm), e.g.:" && \
+		 echo "    git clone --recursive https://github.com/intel/pcm.git $(PCM_DIR) && make -C $(PCM_DIR)" && \
+		 echo "  If PCM lives elsewhere, rerun with PCM_DIR=/path/to/pcm (or export PCM_DIR=...)." && \
+		 exit 1)
 	@test -e $(PCM_DIR)/libpcm.a || ln -sf libPCM.a $(PCM_DIR)/libpcm.a
 
 CUSTOM_PMDK:
