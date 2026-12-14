@@ -2,10 +2,9 @@
 
 This repository contains the artifact for our FAST '27 paper: the MESH hash index, all baselines used in the paper, a synthetic workload generator, and scripts to run the experiments.
 
-## Artifact Claims
+## Note on Hardware
 
-- **C1. Stable and predictable memory usage (Figures 9 and 13).** MESH keeps its load factor close to the target load factor, so its memory usage grows nearly linearly with the number of keys, whereas the baselines show large load-factor fluctuations. These results do not depend on the memory hardware and can be reproduced on ordinary DRAM.
-- **C2. Performance (Figures 10, 11, 12, 14, and 15).** These experiments were run on CXL memory (Samsung CMM-D and CMM-H). The scripts run on DRAM by default; absolute numbers depend on the memory latency and the number of cores, so they will differ from the paper without CXL memory.
+The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). Since CXL memory devices are not yet widely available, we configured all scripts to run on ordinary DRAM by default. Absolute performance numbers may therefore differ from the paper unless CXL memory is configured (see Configuration).
 
 ## Repository Layout
 
