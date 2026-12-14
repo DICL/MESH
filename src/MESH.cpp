@@ -437,6 +437,9 @@ bool Header<K, V>::DeleteKV(SharedAllocator *pool_addr, HashKey hash_key, K dele
 
 template <typename K, typename V>
 bool MESH<K, V>::Insert(SharedAllocator *pool_addr, const K& key, const V& value) {
+#ifdef MESH_EPOCH_GC
+	auto epoch_guard = gc_.AcquireGuard();
+#endif
 #ifdef SYNTHETIC
 	HashKey hash_key = (uint64_t)key;
 #else
@@ -458,6 +461,9 @@ bool MESH<K, V>::Insert(SharedAllocator *pool_addr, const K& key, const V& value
 
 template <typename K, typename V>
 const char* MESH<K, V>::Get(SharedAllocator* pool_addr, const K& find_key) {
+#ifdef MESH_EPOCH_GC
+	auto epoch_guard = gc_.AcquireGuard();
+#endif
 #ifdef SYNTHETIC
 	HashKey hash_key = (uint64_t)find_key;
 #else
@@ -474,6 +480,9 @@ const char* MESH<K, V>::Get(SharedAllocator* pool_addr, const K& find_key) {
 
 template <typename K, typename V>
 bool MESH<K, V>::Delete(SharedAllocator *pool_addr, const K& delete_key) {
+#ifdef MESH_EPOCH_GC
+	auto epoch_guard = gc_.AcquireGuard();
+#endif
 #ifdef SYNTHETIC
   HashKey hash_key = (uint64_t)delete_key;
 #else
@@ -490,6 +499,9 @@ bool MESH<K, V>::Delete(SharedAllocator *pool_addr, const K& delete_key) {
 
 template <typename K, typename V>
 void MESH<K, V>::initHashTable(SharedAllocator* pool_addr, size_t initCap) {
+#ifdef MESH_EPOCH_GC
+	gc_.Initialize();
+#endif
 	pool_addr->set_offset(sizeof(MESH<K, V>));
 	power_of_2_ = log2(initCap);
 	rootDir_ = (struct Directory *)pool_addr->allocate(sizeof(struct Directory) * kDirectorySize);
@@ -1022,6 +1034,7 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 	double kTargetMinLF;
 
 	kTargetMinLF = 1.25 * kTargetLF * kTargetLF; // 1.25 is tuning parameter
+	if (kTargetMinLF >= kTargetMaxLF) kTargetMinLF = kTargetMaxLF * 0.9; // keep a real resize search window
 
 	if (kTargetMinLF < 1e-6) kTargetMinLF = 1e-6; // Just for prevent floating point exception
 	
@@ -1174,7 +1187,14 @@ bool MESH<K, V>::SegmentResizing(SharedAllocator* pool_addr, struct Header<K, V>
 	}
 
 	uint64_t segment_length = GetBucketBit(cur_seg);
+#ifdef MESH_EPOCH_GC
+	new_buckets = (struct Bucket *)gc_.TryReuse(resize_degree);
+	if (new_buckets == nullptr) {
+		new_buckets = (struct Bucket *)pool_addr->allocate(sizeof(struct Bucket) * resize_degree, true);
+	}
+#else
 	new_buckets = (struct Bucket *)pool_addr->allocate(sizeof(struct Bucket) * resize_degree, true);
+#endif
 	for (int i = 0; i < resize_degree; ++i) {
 		new_buckets[i].initialize();
 	}
@@ -1267,6 +1287,9 @@ bool MESH<K, V>::SegmentResizing(SharedAllocator* pool_addr, struct Header<K, V>
 	cur_hdr->seg_slot[cur_ptr].store(0ULL, std::memory_order_release);
 	cur_hdr->mask_slot[cur_ptr].store(0ULL, std::memory_order_release);
 	pool_addr->persist((char *)cur_hdr, sizeof(struct Header<K, V>));
+#ifdef MESH_EPOCH_GC
+	gc_.Retire(cur_buckets, segment_length);
+#endif
 
 	ret = cur_hdr->InsertKV(pool_addr, hash_key, key, value);
 	if (!ret) {

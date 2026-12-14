@@ -14,6 +14,9 @@
 /* Util Header */
 
 #include "HazardPointer/reclaimer.h"
+#ifdef MESH_EPOCH_GC
+#include "epoch_gc.hpp"
+#endif
 #include "../util/memory_pool.h"
 #include "../util/pair.h"
 #include "../util/persist.h"
@@ -334,6 +337,10 @@ public:
   MESH(MESH&& other) = delete;
   MESH& operator=(const MESH& other) = delete;
   MESH& operator=(MESH&& other) = delete;
+
+#ifdef MESH_EPOCH_GC
+	BucketGarbageCollector gc_;
+#endif
 
 /* Initialize Hash Table */
 	void initHashTable(SharedAllocator* pool_addr, size_t initCap);
