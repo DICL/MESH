@@ -125,8 +125,8 @@ All scripts are under `scripts/` and print results to stdout/stderr (no plotting
 
 The performance scripts take an optional `--group cxl|rdma` flag (default `cxl`):
 
-- `cxl`: the Section 6.3 comparison (MESH PERF/BAL/MEM vs. CCEH, Dash, SEPH, Pea, CLevel). Cache-line flushes are enabled in all indexes, including MESH, as in the paper. MESH itself does not provide crash consistency; the flushes are kept for a fair comparison with the PM-based baselines.
-- `rdma`: the Section 6.4 comparison (MESH MEM vs. RACE and SHARD). Cache-line flushes are disabled in all indexes, since RACE and SHARD do not use them.
+- `cxl`: binaries for evaluating MESH against PM-based hash indexes (CCEH, Dash, SEPH, Pea, and CLevel) on CMM-D (Section 6.3). Since the PM-based indexes issue cache-line flushes, we keep these flushes enabled for a fair comparison and enable them in MESH as well.
+- `rdma`: binaries for evaluating MESH against RDMA-based hash indexes (RACE and SHARD) on CMM-H (Section 6.4). No index issues cache-line flushes in this group.
 
 ### Mask-Candidate Ablation (Figures 7 and 8)
 
