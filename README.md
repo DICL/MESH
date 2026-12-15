@@ -25,7 +25,7 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
   sudo apt install libnuma-dev libfmt-dev
   ```
   (RHEL/CentOS/Fedora: `numactl-devel` and `fmt-devel`.)
-- **Intel PCM:** every binary links against it, but it isn't vendored in this repo. Build it once and point the Makefile at it:
+- **Intel PCM:** every binary links against it. Build it once and point the Makefile at it:
   ```
   git clone --recursive https://github.com/intel/pcm.git /path/to/pcm
   make -C /path/to/pcm
