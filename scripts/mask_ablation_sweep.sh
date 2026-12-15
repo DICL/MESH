@@ -25,7 +25,7 @@ CANDIDATES=("$@")
 [ ${#CANDIDATES[@]} -eq 0 ] && CANDIDATES=(1 4 8 12)
 mkdir -p "$OUTDIR"
 
-PCM_DIR="${PCM_DIR:-/home/smrc/pcm}"
+PCM_DIR="${PCM_DIR:-./pcm}"
 MESH_CC="g++ -std=c++20 -O3 -march=native -L./ -I./ -I./third -g -I$PCM_DIR -L$PCM_DIR -DMESHT -DADAPTIVE_MARGIN"
 MESH_LIBS="-lpthread -lpcm -lnuma -mbmi2 -funroll-loops"
 
