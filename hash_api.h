@@ -62,7 +62,7 @@ public:
         return true;
     }
     bool erase(size_t key, int tid = 0) {
-        mesh->Get(pm_pool, key);
+        mesh->Delete(pm_pool, key);
         return true;
     }
     void wait() {}

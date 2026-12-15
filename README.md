@@ -20,7 +20,7 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
 
 - **Hardware:** x86-64 CPU with BMI2. At least `pool_size` of free memory (48 GB by default; see Configuration).
 - **OS:** Linux. Tested on Ubuntu 24.04 (kernel 6.8).
-- **Software:** GCC with C++20 support (tested with 11.4), libnuma, libfmt, and Python 3.8+.
+- **Software:** GCC with C++20 support (tested with 11.4), libnuma, libfmt, and Python 3.10+.
   PMDK is built automatically from `third/pmdk`.
 
 ```
