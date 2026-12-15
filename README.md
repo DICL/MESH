@@ -35,7 +35,7 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
 ```
 ---
 
-## Getting Started Instructions (about 30 minutes)
+## Getting Started Instructions
 
 This section checks that everything builds and runs on a small workload.
 
