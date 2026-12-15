@@ -20,7 +20,11 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
 
 - **Hardware:** x86-64 CPU with BMI2 (`PEXT`) support — MESH's DA-masking (`src/MESH.hpp`) requires it, and the Makefile builds MESH with `-mbmi2`. Free memory should be at least `pool_size` (default 48 GB, see Configuration); reduce `pool_size` if your machine has less.
 - **OS:** Linux (tested on Ubuntu 24.04, kernel 6.8).
-- **Software:** GCC supporting C++20 (this environment: GCC 11.4), libnuma, libfmt (for SEPH), PMDK (built automatically from `third/pmdk` by `make`), Python 3.8+ (this environment: 3.10).
+- **Software:** GCC supporting C++20 (this environment: GCC 11.4), libnuma, libfmt (for SEPH), PMDK (built automatically from `third/pmdk` by `make`), Python 3.8+ (this environment: 3.10). On Ubuntu/Debian:
+  ```
+  sudo apt install libnuma-dev libfmt-dev
+  ```
+  (RHEL/CentOS/Fedora: `numactl-devel` and `fmt-devel`.)
 - **Intel PCM:** every binary links against it, but it isn't vendored in this repo. Build it once and point the Makefile at it:
   ```
   git clone --recursive https://github.com/intel/pcm.git /path/to/pcm

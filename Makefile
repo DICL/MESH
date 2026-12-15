@@ -27,12 +27,12 @@ PCM     := -I$(PCM_DIR) -L$(PCM_DIR)
 BANDWIDTH_FLAG :=
 
 # ── Common link flags per family ─────────────────────────────────────────────
-MESH_LIBS   := -lpthread -lpmem2 -lpcm -lnuma -mbmi2 -funroll-loops
-CCEH_LIBS   := -lpthread -lpmemobj -lpmem2 -DDEVDAX -lpcm -lnuma
-DASH_LIBS   := -lpthread -lpmemobj -lpmem2 -DDEVDAX -lpcm -lnuma
-PEA_LIBS    := -lpthread -lpmem2 -lpcm -lnuma
+MESH_LIBS   := -lpthread -lpcm -lnuma -mbmi2 -funroll-loops
+CCEH_LIBS   := -lpthread -lpmemobj -DDEVDAX -lpcm -lnuma
+DASH_LIBS   := -lpthread -lpmemobj -DDEVDAX -lpcm -lnuma
+PEA_LIBS    := -lpthread -lpcm -lnuma
 SEPH_LIBS   := -lpthread -lpmem -lpcm -lnuma -lfmt
-RSOH_LIBS   := -lpthread -lpmem2 -lpcm -lnuma
+RSOH_LIBS   := -lpthread -lpcm -lnuma
 CLEVEL_LIBS := -lpthread -lpmemobj -lpcm
 
 # CXL port of Shard's RDMA Iceberg-hash baseline (see ~/MESH/third/SHARD).
