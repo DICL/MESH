@@ -18,20 +18,21 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
 
 ## Requirements
 
-- **Hardware:** x86-64 CPU with BMI2 (`PEXT`) support — MESH's DA-masking (`src/MESH.hpp`) requires it, and the Makefile builds MESH with `-mbmi2`. Free memory should be at least `pool_size` (default 48 GB, see Configuration); reduce `pool_size` if your machine has less.
-- **OS:** Linux (tested on Ubuntu 24.04, kernel 6.8).
-- **Software:** GCC supporting C++20 (this environment: GCC 11.4), libnuma, libfmt (for SEPH), PMDK (built automatically from `third/pmdk` by `make`; SEPH also links against it, no separate libpmem/libpmemobj system packages needed), Python 3.8+ (this environment: 3.10). On Ubuntu/Debian:
-  ```
+- **Hardware:** x86-64 CPU with BMI2. At least `pool_size` of free memory (48 GB by default; see Configuration).
+- **OS:** Linux. Tested on Ubuntu 24.04 (kernel 6.8).
+- **Software:** GCC with C++20 support (tested with 11.4), libnuma, libfmt, and Python 3.8+.
+  PMDK is built automatically from `third/pmdk`.
+
+```
   sudo apt install libnuma-dev libfmt-dev
-  ```
-  (RHEL/CentOS/Fedora: `numactl-devel` and `fmt-devel`.)
-- **Intel PCM:** every binary links against it. Build it once and point the Makefile at it:
-  ```
+```
+
+- **Intel PCM:** Required by all binaries. Build it once and pass its path to `make`.
+
+```
   git clone --recursive https://github.com/intel/pcm.git /path/to/pcm
   make -C /path/to/pcm
-  ```
-  Then either `export PCM_DIR=/path/to/pcm` or pass it per-build, e.g. `make all PCM_DIR=/path/to/pcm`. Defaults to `./pcm` if unset.
-
+```
 ---
 
 ## Getting Started Instructions (about 30 minutes)
@@ -85,7 +86,7 @@ python3 workload_generator.py -p 8 -s 0.1 --load-ops 10000000 --run-ops 20000000
   --mix "insert=50,read=40,delete=10" --seed 42
 ```
 
-- `-s`: key skew, not a Zipfian θ. Keys are 64-bit; `-p` splits the 64 bits into that many contiguous regions, each assigned a random "dominant" bit value. Within a region, each bit's probability of matching the dominant value follows a Gaussian centered on the region's middle bit, with `-s` as its width (stddev). A small `-s` keeps that probability near 0.5 (coin flip) for almost every bit, so keys come out close to uniformly distributed; a larger `-s` keeps more bits strongly biased toward their region's dominant value, so keys cluster onto a few bit patterns, i.e. a small set of hot keys repeated often. `-s 0.1` ≈ uniform, `-s 0.4` and up is skewed, increasing further toward `0.9`.
+- `-s`: skew of the key bits. `0.1` (used in the paper) produces nearly uniform keys; values of `0.4` and above produce skewed keys.
 - `--mix`: operation mix; must sum to 100.
 - `--negative`: makes reads target keys that are not in the loaded set.
 - `--seed`: makes generation reproducible.
@@ -114,15 +115,15 @@ The performance scripts take an optional `--group cxl|rdma` flag (default `cxl`)
 - `cxl`: binaries for evaluating MESH against PM-based hash indexes (CCEH, Dash, SEPH, Pea, and CLevel) on CMM-D (Section 6.3). Since the PM-based indexes issue cache-line flushes, we keep these flushes enabled for a fair comparison and enable them in MESH as well.
 - `rdma`: binaries for evaluating MESH against RDMA-based hash indexes (RACE and SHARD) on CMM-H (Section 6.4). No index issues cache-line flushes in this group.
 
-### Quantifying (Figures 7 and 8)
+### Quantifying MESH Designs (Figures 7 and 8)
 
 ```
 scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/ 1 4 8 12
+python3 scripts/analyze_load_factor.py results/MESH_MASK_*.out
 ```
 
-Sweeps `MESH_MASK_CANDIDATES` — the compile-time knob controlling how many mask candidates MESH's DA-masking samples per resize — rebuilding MESH MEM with each value and saving its `-DLOAD_FACTOR` log to `results/MESH_MASK_<N>.out`. MESH-only (the candidate counts given, `1 4 8 12`, are optional and default to those values). Follow up with `scripts/analyze_load_factor.py results/MESH_MASK_*.out` to see how load-factor stability changes with candidate count.
-
-Needs a workload with a populated `.load` file (see the note under [Load Factor](#load-factor-figure-9)) — an insert-only workload like `Synthetic_Skew_0_1_W100_R0_D0_0_300M` has an empty `.load` and yields zero epochs here.
+Rebuilds MESH MEM with 1, 4, 8, and 12 candidate masks and reports the average load factor of each.
+This script covers the load-factor results of LRM(k) in Figure 7.
 
 ### Throughput (Figure 11 and 15)
 
@@ -150,26 +151,23 @@ Runs each baseline's `QUEUE_LATENCY` build, which measures latency from arrival 
 
 ### Load Factor (Figure 9)
 
-These results do not depend on cache-line flushes, so this script has no `--group` option.
-
 ```
 scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/
 python3 scripts/analyze_load_factor.py results/*.out --skip 50
 ```
 
-`load_factor_sweep.sh` runs the `-DLOAD_FACTOR` build of every index (MESH PERF/BAL/MEM, CCEH, Dash, SEPH, Pea, RACE, and SHARD; CLevel is excluded because its `load_factor()` is an unimplemented stub that always returns 0.0) and saves each per-epoch log to `results/<BIN>.out`. **Each run intentionally ends with `abort()` after the last epoch; this is expected.**
+Runs the `-DLOAD_FACTOR` build of each index and saves its per-epoch log to `results/<BIN>.out`.
+CLevel is excluded because it does not report its load factor.
+Each run ends with `abort()` after the last epoch; this is expected.
+`--skip 50` excludes the first 50 epochs (50M keys) as warm-up.
 
-`analyze_load_factor.py` parses the logs and prints each index's average load factor (and average memory usage, where implemented). `--skip 50` discards the first 50 epochs (50M keys, 1M keys per epoch) as warmup; omit it to average over all epochs. For this figure, use the printed `avg_load_factor`.
-
-**This mode reads from the workload's `.load` file, not `.run`**: `benchmark.cpp`'s `-DLOAD_FACTOR` path derives `LOAD_FACTOR_ITERATION` from the number of keys loaded from `<prefix>.load`, and inserts those (not the `.run` keys) one epoch at a time. An insert-only workload like `Synthetic_Skew_0_1_W100_R0_D0_0_300M` puts all 300M inserts in `.run` and leaves `.load` empty, so it silently produces zero epochs here — use a workload whose `.load` file is actually populated, like `Synthetic_Skew_0_1_W0_R100_D0_300M_300M` above (its `.run` happens to be a 300M-read workload, which this mode ignores; only its 300M-key `.load` matters).
+This mode inserts the keys in the workload's `.load` file, so use a workload whose `.load` file is not empty.
 
 ### Memory Usage (Figure 13)
 
-Same `-DLOAD_FACTOR` build and log format as Figure 9, but restricted to the indexes with a real `memory_usage()` (MESH PERF/BAL/MEM, SHARD, and RACE) — CCEH, Dash, SEPH, Pea, CLevel, and RSOH always report `0.000000` for it, so there's no point building or running them for this figure.
-
 ```
-scripts/memory_usage_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/
+scripts/memory_usage_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_100M_100M results/
 python3 scripts/analyze_load_factor.py results/*.out --skip 50
 ```
 
-The paper's Figure 13 uses 100M inserts; any insert-only `_SYNTHETIC` workload works here (adjust `--skip` to taste for the warmup window). Use the printed `avg_memory_usage_mb` for this figure, and ignore `avg_load_factor` (that's Figure 9's number).
+Same as Figure 9, but runs only MESH, RACE, and SHARD. Use `avg_memory_usage_mb` in the output.
