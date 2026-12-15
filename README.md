@@ -97,7 +97,8 @@ To generate all workloads used by the scripts at once, run `cd Synthetic && ./au
 | Figure | Experiment | Script | Paper setting |
 |---|---|---|---|
 | 7, 8 | Quantifying effect of each designs | `mask_ablation_sweep.sh` | DRAM |
-| 9, 13 | Load factor and memory usage | `load_factor_sweep.sh` + `analyze_load_factor.py` | 300M (Fig. 9), 100M (Fig. 13) inserts |
+| 9 | Load factor | `load_factor_sweep.sh` + `analyze_load_factor.py` | 300M inserts |
+| 13 | Memory usage | `memory_usage_sweep.sh` + `analyze_load_factor.py` | 100M inserts |
 | 10a | Single-thread insert latency | `latency_single_thread.sh` | CMM-D |
 | 11 | Throughput scalability | `throughput_thread_sweep.sh` | CMM-D, 1–96 threads |
 | 12 | Convoy effect | `convoy_effect.sh` | CMM-D, 96 threads, mean inter-arrival 15 ns |
@@ -116,10 +117,12 @@ The performance scripts take an optional `--group cxl|rdma` flag (default `cxl`)
 ### Quantifying (Figures 7 and 8)
 
 ```
-scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W100_R0_D0_0_300M results/ 1 4 8 12
+scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/ 1 4 8 12
 ```
 
 Sweeps `MESH_MASK_CANDIDATES` — the compile-time knob controlling how many mask candidates MESH's DA-masking samples per resize — rebuilding MESH MEM with each value and saving its `-DLOAD_FACTOR` log to `results/MESH_MASK_<N>.out`. MESH-only (the candidate counts given, `1 4 8 12`, are optional and default to those values). Follow up with `scripts/analyze_load_factor.py results/MESH_MASK_*.out` to see how load-factor stability changes with candidate count.
+
+Needs a workload with a populated `.load` file (see the note under [Load Factor](#load-factor-figure-9)) — an insert-only workload like `Synthetic_Skew_0_1_W100_R0_D0_0_300M` has an empty `.load` and yields zero epochs here.
 
 ### Throughput (Figure 11 and 15)
 
@@ -145,17 +148,28 @@ scripts/convoy_effect.sh --arrival poisson --mean_interarrival_ns 1000 --num_req
 
 Runs each baseline's `QUEUE_LATENCY` build, which measures latency from arrival to completion and thus captures queries stalled behind SMOs, and prints the percentile and maximum queueing delay. All flags are optional and default to the values shown. The paper uses 96 workers and a mean inter-arrival time of 15 ns (`--workers 96 --mean_interarrival_ns 15`), with read ratios of 0.5 and 0.7.
 
-### Load Factor and Memory Usage (Figures 9 and 13)
+### Load Factor (Figure 9)
 
 These results do not depend on cache-line flushes, so this script has no `--group` option.
 
 ```
-scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W100_R0_D0_0_300M results/
-python3 scripts/analyze_load_factor.py results/*.out 
+scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/
+python3 scripts/analyze_load_factor.py results/*.out --skip 50
 ```
 
 `load_factor_sweep.sh` runs the `-DLOAD_FACTOR` build of every index (MESH PERF/BAL/MEM, CCEH, Dash, SEPH, Pea, RACE, and SHARD; CLevel is excluded because its `load_factor()` is an unimplemented stub that always returns 0.0) and saves each per-epoch log to `results/<BIN>.out`. **Each run intentionally ends with `abort()` after the last epoch; this is expected.**
 
-`analyze_load_factor.py` parses the logs and prints each index's average load factor and average memory usage. `--skip 50` discards the first 50 epochs (50M keys, 1M keys per epoch) as warmup; omit it to average over all epochs.
+`analyze_load_factor.py` parses the logs and prints each index's average load factor (and average memory usage, where implemented). `--skip 50` discards the first 50 epochs (50M keys, 1M keys per epoch) as warmup; omit it to average over all epochs. For this figure, use the printed `avg_load_factor`.
 
-Per-epoch memory usage (the second number on each `EPOCH[i]` line, in MB) is only implemented for MESH, SHARD, and RACE — CCEH, Dash, SEPH, Pea, CLevel, and RSOH always report `0.000000` for it, so `analyze_load_factor.py`'s `avg_memory_usage_mb` is meaningless for those.
+**This mode reads from the workload's `.load` file, not `.run`**: `benchmark.cpp`'s `-DLOAD_FACTOR` path derives `LOAD_FACTOR_ITERATION` from the number of keys loaded from `<prefix>.load`, and inserts those (not the `.run` keys) one epoch at a time. An insert-only workload like `Synthetic_Skew_0_1_W100_R0_D0_0_300M` puts all 300M inserts in `.run` and leaves `.load` empty, so it silently produces zero epochs here — use a workload whose `.load` file is actually populated, like `Synthetic_Skew_0_1_W0_R100_D0_300M_300M` above (its `.run` happens to be a 300M-read workload, which this mode ignores; only its 300M-key `.load` matters).
+
+### Memory Usage (Figure 13)
+
+Same `-DLOAD_FACTOR` build and log format as Figure 9, but restricted to the indexes with a real `memory_usage()` (MESH PERF/BAL/MEM, SHARD, and RACE) — CCEH, Dash, SEPH, Pea, CLevel, and RSOH always report `0.000000` for it, so there's no point building or running them for this figure.
+
+```
+scripts/memory_usage_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/
+python3 scripts/analyze_load_factor.py results/*.out --skip 50
+```
+
+The paper's Figure 13 uses 100M inserts; any insert-only `_SYNTHETIC` workload works here (adjust `--skip` to taste for the warmup window). Use the printed `avg_memory_usage_mb` for this figure, and ignore `avg_load_factor` (that's Figure 9's number).
