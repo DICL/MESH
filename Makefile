@@ -26,7 +26,7 @@ SEPH_F := $(CXXFLAGS) -DSEPHT \
 # Intel PCM (https://github.com/intel/pcm), built separately -- not vendored
 # in this repo. Override with `make PCM_DIR=/path/to/pcm` (or `export
 # PCM_DIR=...`) if it's not at the default path. See LIBPCM below / README.
-PCM_DIR ?= /home/smrc/pcm
+PCM_DIR ?= ./pcm
 PCM     := -I$(PCM_DIR) -L$(PCM_DIR)
 #BANDWIDTH_FLAG := -DBANDWIDTH
 BANDWIDTH_FLAG :=
