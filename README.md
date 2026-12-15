@@ -97,11 +97,11 @@ To generate all workloads used by the scripts at once, run `cd Synthetic && ./au
 | Figure | Experiment | Script | Paper setting |
 |---|---|---|---|
 | 7, 8 | Quantifying effect of each designs | `mask_ablation_sweep.sh` | DRAM |
-| 9 | Load factor | `load_factor_sweep.sh` + `analyze_load_factor.py` | 300M inserts |
-| 13 | Memory usage | `memory_usage_sweep.sh` + `analyze_load_factor.py` | 100M inserts |
+| 9 | Load factor | `load_factor_sweep.sh` | 300M inserts |
 | 10a | Single-thread insert latency | `latency_single_thread.sh` | CMM-D |
 | 11 | Throughput scalability | `throughput_thread_sweep.sh` | CMM-D, 1–96 threads |
 | 12 | Convoy effect | `convoy_effect.sh` | CMM-D, 96 threads, mean inter-arrival 15 ns |
+| 13 | Memory usage | `memory_usage_sweep.sh` | 100M inserts |
 | 14 | Latency vs. RDMA-based indexes | `latency_single_thread.sh --group rdma` | CMM-H |
 | 15 | Scalability vs. RDMA-based indexes | `throughput_thread_sweep.sh --group rdma` | CMM-H, 1-96 threads |
 
