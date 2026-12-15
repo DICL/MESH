@@ -125,6 +125,20 @@ python3 scripts/analyze_load_factor.py results/MESH_MASK_*.out
 Rebuilds MESH MEM with 1, 4, 8, and 12 candidate masks and reports the average load factor of each.
 This script covers the load-factor results of LRM(k) in Figure 7.
 
+### Load Factor (Figure 9)
+
+```
+scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/
+python3 scripts/analyze_load_factor.py results/*.out --skip 50
+```
+
+Runs the `-DLOAD_FACTOR` build of each index and saves its per-epoch log to `results/<BIN>.out`.
+CLevel is excluded because it does not report its load factor.
+Each run ends with `abort()` after the last epoch; this is expected.
+`--skip 50` excludes the first 50 epochs (50M keys) as warm-up.
+
+This mode inserts the keys in the workload's `.load` file, so use a workload whose `.load` file is not empty.
+
 ### Throughput (Figure 11 and 15)
 
 ```
@@ -148,20 +162,6 @@ scripts/convoy_effect.sh --arrival poisson --mean_interarrival_ns 1000 --num_req
 ```
 
 Runs each baseline's `QUEUE_LATENCY` build, which measures latency from arrival to completion and thus captures queries stalled behind SMOs, and prints the percentile and maximum queueing delay. All flags are optional and default to the values shown. The paper uses 96 workers and a mean inter-arrival time of 15 ns (`--workers 96 --mean_interarrival_ns 15`), with read ratios of 0.5 and 0.7.
-
-### Load Factor (Figure 9)
-
-```
-scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W0_R100_D0_300M_300M results/
-python3 scripts/analyze_load_factor.py results/*.out --skip 50
-```
-
-Runs the `-DLOAD_FACTOR` build of each index and saves its per-epoch log to `results/<BIN>.out`.
-CLevel is excluded because it does not report its load factor.
-Each run ends with `abort()` after the last epoch; this is expected.
-`--skip 50` excludes the first 50 epochs (50M keys) as warm-up.
-
-This mode inserts the keys in the workload's `.load` file, so use a workload whose `.load` file is not empty.
 
 ### Memory Usage (Figure 13)
 
