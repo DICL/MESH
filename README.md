@@ -58,25 +58,6 @@ This creates `Synthetic/Synthetic_Skew_0_1_W100_R0_D0_1M_1M.load` and `.run`.
 ```
 ./bin/MESH_MEM_SYNTHETIC Synthetic_Skew_0_1_W100_R0_D0_1M_1M 4
 ```
-
-The binary loads `<prefix>.load` and then runs `<prefix>.run`. A successful run prints:
-
-```
-workload: Synthetic_Skew_0_1_W100_R0_D0_1M_1M, threads: 4
-Loaded 1000001 keys for initialing.
-Run Size: 1000001
-Loaded 1000001 keys for running.
-...
-HashTable Initialized
-hash: MESH 11.0 ms.
-Throughput: load, 9.345804 Mops/s
-Throughput: run, 3.875973 Mops/s
-Average Latency (throughput-derived, single-thread only): 257.999742 nsec
-Total elapsed (run phase, ms): 258.000000
-```
-
-(Exact timings will differ by machine.)
-
 ---
 
 ## Detailed Instructions
