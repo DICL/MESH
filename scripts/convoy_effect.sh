@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Convoy-effect (queueing-delay) benchmark: measures true per-request
-# queueing delay (arrival-to-completion, not just service time) under
-# Poisson or constant-rate arrivals -- the kind of pileup a resize stall
-# causes. DRAM-only, no pre-generated workload file needed (keys are
-# synthesized internally).
-#
-# --group cxl  (default): MESH (PERF/BAL/MEM, persist ON) vs CCEH, Dash,
-#              SEPH, Pea, CLevel (section 6.3).
-# --group rdma: MESHmem (persist OFF) vs RACE, SHARD (section 6.4).
-#
-# A binary that fails to build (e.g. CLevel's libClevel.a isn't built on
-# this machine) is skipped with a warning instead of aborting.
-#
 # Usage: scripts/convoy_effect.sh [--group cxl|rdma] [--arrival poisson|constant] \
 #            [--mean_interarrival_ns N] [--num_requests N] [--workers N] \
 #            [--read_ratio R]

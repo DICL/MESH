@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Design ablation (Figures 7, 8): sweeps MESH_MASK_CANDIDATES, the compile-time
-# knob controlling how many mask candidates MESH's DA-masking samples per
-# resize, and reports the resulting load-factor stability for each candidate
-# count via the same -DLOAD_FACTOR instrumentation as load_factor_sweep.sh.
-# MESH-only; not split by --group (RDMA baselines don't have this knob).
-#
-# LOAD_FACTOR mode intentionally ends in std::abort() after the last epoch
-# (see benchmark.cpp) -- a non-zero exit code per build is expected, not a
-# sweep failure.
-#
-# Follow up with scripts/analyze_load_factor.py to compute avg load factor
-# per candidate count.
-#
 # Usage: scripts/mask_ablation_sweep.sh <workload_prefix> [outdir] [candidates...]
 # Default candidates: 1 4 8 12
 set -u

@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# Runs every baseline's -DLOAD_FACTOR build (1 thread, as benchmark.cpp's
-# LOAD_FACTOR epoch loop ignores the thread-count argument) against a
-# workload and saves each raw "EPOCH[i]\n<load_factor>" log to
-# outdir/<BIN>.out. DRAM-only.
-#
-# Not available for CLevel: its hash_api::load_factor() is an unimplemented
-# stub that always returns 0.0.
-#
-# LOAD_FACTOR mode intentionally ends in std::abort() after the last epoch
-# (see benchmark.cpp) -- a non-zero exit code per binary is expected, not a
-# sweep failure.
-#
-# Follow up with scripts/analyze_load_factor.py to compute avg load factor.
-#
 # Usage: scripts/load_factor_sweep.sh <workload_prefix> [outdir]
 set -u
 cd "$(dirname "$0")/.."

@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Single-thread per-operation latency (CDF + percentiles). DRAM-only.
-#
-# --group cxl  (default): MESH (PERF/BAL/MEM, persist ON) vs CCEH, Dash,
-#              SEPH, Pea, CLevel (section 6.3).
-# --group rdma: MESHmem (persist OFF) vs RACE, SHARD (section 6.4).
-#              RACE_SYNTHETIC/SHARD_SYNTHETIC already build with -DLATENCY
-#              baked in (no separate _LATENCY-suffixed target for them).
-#
-# A binary that fails to build (e.g. CLevel's libClevel.a isn't built on
-# this machine) is skipped with a warning instead of aborting.
-#
 # Usage: scripts/latency_single_thread.sh [--group cxl|rdma] <workload_prefix>
 set -euo pipefail
 cd "$(dirname "$0")/.."

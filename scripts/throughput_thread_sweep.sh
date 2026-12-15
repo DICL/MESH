@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-# Throughput vs. thread-count (scalability) sweep. DRAM-only -- no CXL/PM
-# hardware needed (CXL_NODES in hash_api.h just names a plain NUMA node).
-#
-# --group cxl  (default): MESH (PERF/BAL/MEM, persist ON) vs CCEH, Dash,
-#              SEPH, Pea, CLevel -- the paper's "Evaluation on CXL Memory"
-#              comparison (section 6.3).
-# --group rdma: MESHmem (persist OFF) vs RACE, SHARD -- the paper's
-#              "RDMA-based Hash Indexes on CXL" comparison (section 6.4).
-#              Persist is off here because RACE/SHARD don't do PM
-#              durability of their own; leaving MESH's on would charge it
-#              for work the other side isn't doing.
-#
-# A binary that fails to build (e.g. CLevel's libClevel.a isn't built on
-# this machine) is skipped with a warning instead of aborting the sweep.
-#
 # Usage: scripts/throughput_thread_sweep.sh [--group cxl|rdma] <workload_prefix> [threads...]
 set -euo pipefail
 cd "$(dirname "$0")/.."

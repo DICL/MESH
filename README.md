@@ -4,7 +4,7 @@ This repository contains the artifact for our FAST '27 paper: the MESH hash inde
 
 ## Note on Hardware
 
-The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). Since CXL memory devices are not yet widely available, we configured all scripts to run on ordinary DRAM by default. Absolute performance numbers may therefore differ from the paper unless CXL memory is configured (see Configuration).
+Note on Hardware. The experiments in the paper were run on Samsung CXL memory devices (CMM-D and the CMM-H prototype) installed in Samsung's internal servers. Since we cannot provide access to these servers, all scripts are configured to run on ordinary DRAM by default. Absolute performance numbers may therefore differ from those in the paper. To run the experiments on CXL memory, see Configuration.
 
 ## Repository Layout
 
