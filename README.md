@@ -21,7 +21,6 @@ The experiments in the paper were run on Samsung CXL memory devices (CMM-D and t
 - **Hardware:** x86-64 CPU with BMI2. At least `pool_size` of free memory (48 GB by default; see Configuration).
 - **OS:** Linux. Tested on Ubuntu 24.04 (kernel 6.8).
 - **Software:** GCC with C++20 support (tested with 11.4), libnuma, libfmt, and Python 3.10+.
-  PMDK is built automatically from `third/pmdk`.
 
 ```
   sudo apt install libnuma-dev libfmt-dev

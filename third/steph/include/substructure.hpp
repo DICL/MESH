@@ -4,17 +4,11 @@
 #include "alloc.hpp"
 #include "config.hpp"
 #include "util.hpp"
-//#include "/home/smrc/LockFreeHashTable/util/allocator/SharedAllocator.h"
 #include <bitset>
 #include <array>
 #include <atomic>
 #include <deque>
 #include <immintrin.h>
-//#include <libpmemobj++/make_persistent.hpp>
-//#include <libpmemobj++/make_persistent_atomic.hpp>
-//#include <libpmemobj++/pool.hpp>
-//#include <libpmemobj++/transaction.hpp>
-//#include <libpmemobj++/utils.hpp>
 #include <mutex>
 #include <string>
 #include <string_view>
