@@ -8,16 +8,6 @@
 #define s_seed 0xc70697UL
 #define VALUE_MASK 0x0000FFFFFFFFFFFF
 
-/* ── Mask-selection strategy (compile-time) ─────────────────────────────────
- * At most one of MESH_MASK_DA / MESH_MASK_POSTFIX / MESH_MASK_SEED may be
- * defined (none of the Makefile targets define any of these -D flags, so DA
- * is the default unless one is passed explicitly, e.g. `-DMESH_MASK_POSTFIX`
- * or `-DMESH_MASK_SEED` for an ad-hoc build).
- *   DA      : rank-weighted probabilistic sampling of candidates from the top
- *             (k + 7) ranked bit pool (the distribution-aware masking).
- *   POSTFIX : fixed "Shift" baseline mask, no key-distribution analysis.
- *   SEED    : each SMO stage picks a hash seed instead of a bit mask; bucket =
- *             fastrange(fmix64(hash ^ seed), M) (see mesh_bucket_of). */
 #if !defined(MESH_MASK_DA) && !defined(MESH_MASK_POSTFIX) && !defined(MESH_MASK_SEED)
 #define MESH_MASK_DA 1
 #endif
@@ -27,11 +17,6 @@
 #error "Exactly one MESH mask strategy must be selected (MESH_MASK_DA / MESH_MASK_POSTFIX / MESH_MASK_SEED)"
 #endif
 
-/* SEED: instead of a bit mask, each SMO stage picks one of MESH_MASK_CANDIDATES
- * hash seeds; bucket = fastrange(fmix64(hash ^ seed), M) (see mesh_bucket_of).
- * Seeds are drawn deterministically with splitmix64 from (segment_key,
- * local_depth, current_M, stage, cand_idx) and never equal 0 (empty / SMO-in-
- * progress slot) or UINT64_MAX (NO_MASK store value). */
 #if defined(MESH_MASK_SEED)
   #ifndef MESH_MASK_CANDIDATES
   #define MESH_MASK_CANDIDATES 8
@@ -65,12 +50,6 @@ static inline int Seed_BuildSample(uint64_t seg_key, uint64_t local_depth, uint6
 #define MESH_MASK_RANKED 1
 #endif
 
-/* ── Candidate generation for DA ────────────────────────────────────────────
- * DA builds its candidate pool from the top (k + c) bits of the balance ranking
- * (c fixed at 7, k = CalculateRequiredBits(M)), then draws MESH_MASK_CANDIDATES
- * distinct masks by rank-weighted (1/r) sampling without replacement, handing
- * them to the shared FindValidMaskForM occupancy/feasibility evaluation.
- * MESH_MASK_CANDIDATES = N (default 8). */
 #if defined(MESH_MASK_RANKED)
   #ifndef MESH_MASK_CANDIDATES
   #define MESH_MASK_CANDIDATES 8
@@ -1006,27 +985,6 @@ static uint64_t BuildPostfixMask(int num_bits, uint64_t local_depth) {
     return mask;
 }
 
-/* Coefficient of variation (sigma/mu) of the per-bucket key counts produced by
- * applying `mask` over M buckets, using the same multiply-shift mapping as
- * InsertKV (num_bits = popcount(mask)). CV=0 => perfectly balanced; larger =>
- * keys clustered into fewer buckets. Home-bucket distribution (pre-probing). */
-static double compute_final_cv(const std::vector<uint64_t>& keys, uint64_t mask, size_t M) {
-    if (M == 0 || keys.empty()) return 0.0;
-    std::vector<uint32_t> cnt(M, 0);
-    for (uint64_t k : keys) {
-        size_t idx = (size_t)mesh_bucket_of(k, mask, M);
-        if (idx >= M) idx = M - 1;
-        cnt[idx]++;
-    }
-    double N = (double)keys.size();
-    double mu = N / (double)M;
-    if (mu <= 0.0) return 0.0;
-    double var = 0.0;
-    for (size_t i = 0; i < M; ++i) { double d = (double)cnt[i] - mu; var += d * d; }
-    var /= (double)M;
-    return std::sqrt(var) / mu;
-}
-
 double get_tolerance(double target_LF) {
   if (target_LF <= 0.3) return target_LF;
   if (target_LF >= 0.7) return 1.0;
@@ -1062,7 +1020,11 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
     keys_Total.reserve((current_M + 4) * kNumPairPerBucket);
     keys_Move.reserve((current_M + 4) * kNumPairPerBucket);
 
+    constexpr int kPrefetchDist = 8;
     for (int i = 0; i < current_M; ++i) {
+        if (i + kPrefetchDist < current_M) {
+            _mm_prefetch((const char *)&cur_buckets[i + kPrefetchDist], _MM_HINT_T0);
+        }
         for (int j = 0; j < kNumPairPerBucket; ++j) {
             K k = cur_buckets[i].data[j].key;
             if (k == EMPTY) continue;
@@ -1095,6 +1057,9 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 #endif
     }
 
+  for (int p = 0; p < 4; ++p) {
+    _mm_prefetch((const char *)&cur_hdr->stash[p * kNumPairPerBucket], _MM_HINT_T0);
+  }
   for (int i = 0; i < kNumPairPerBucket * 4; ++i) {
     K k = cur_hdr->stash[i].key;
     if (k == EMPTY) continue;
@@ -1131,12 +1096,6 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
     size_t attempt_limit = 32;
     size_t attempts = 0;
 
-    /* Segment-size attempt counters (declared before any goto SPLIT).
-     *   att_A: distinct sizes evaluated in the resize loop only.
-     *   att_B: distinct sizes evaluated across resize + split + fallback. */
-    uint32_t att_A = 0;
-    uint32_t att_B = 0;
-
     double kTargetMaxLF = kTargetLF;
     double kTargetMinLF;
 
@@ -1147,10 +1106,6 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
 
     size_t N_Total = keys_Total.size();
     size_t N_Move = keys_Move.size();
-
-    // pre-SMO peak load factor: how full the triggering segment was (all outcomes
-    // share this — it is a property of the segment that fired, not of the new size).
-    double peak_lf = (double)N_Total / (double)(current_M * kNumPairPerBucket);
 
     // MaxLF and MinLF is user configuration (High MaxLF = memory efficient, Low MaxLF = performance)
     size_t start_M = (size_t)ceil((double)N_Total / (kNumPairPerBucket * kTargetMaxLF));
@@ -1208,17 +1163,8 @@ bool MESH<K, V>::Structual_Modifying_Decision(SharedAllocator* pool_addr, struct
             prev_req_bits = req_bits;
         }
 
-        att_A++; att_B++; // new segment size evaluated in the resize search
         int best = FindValidMaskForM<kMaskCand>(keys_Total, M, masks_Total, req_bits, n_active_Total);
         if (best != -1) {
-            smo_resize_.fetch_add(1, std::memory_order_relaxed);
-            smo_sum_attempts_.fetch_add(attempts, std::memory_order_relaxed);
-            smo_sum_chosenM_.fetch_add(M, std::memory_order_relaxed);
-            smo_sum_idealM_.fetch_add(start_M, std::memory_order_relaxed);
-            smo_sum_keys_.fetch_add(N_Total, std::memory_order_relaxed);
-            smo_sum_slots_.fetch_add(M * kNumPairPerBucket, std::memory_order_relaxed);
-            // A: resize succeeded (success). B: valid mask found (success).
-            RecordSizeStat(att_A, false, att_B, false, compute_final_cv(keys_Total, masks_Total[best], M), 0 /*resize*/, peak_lf);
             return SegmentResizing(pool_addr, cur_hdr, next_hdr, cur_seg, hash_key, key, value, M, masks_Total[best]);
         }
     }
@@ -1265,16 +1211,8 @@ SPLIT:
             prev_split_bits = split_req_bits;
         }
 
-        att_B++; // new segment size evaluated in the split search (A does not count split)
         int best = FindValidMaskForM<kMaskCand>(keys_Move, M, smart_masks_Split, split_req_bits, n_active_Split);
         if (best != -1) {
-            smo_split_.fetch_add(1, std::memory_order_relaxed);
-            smo_sum_chosenM_.fetch_add(M, std::memory_order_relaxed);
-            smo_sum_idealM_.fetch_add(start_M_Split, std::memory_order_relaxed);
-            smo_sum_keys_.fetch_add(N_Move, std::memory_order_relaxed);
-            smo_sum_slots_.fetch_add(M * kNumPairPerBucket, std::memory_order_relaxed);
-            // A: resize failed -> split (fallback). B: valid mask found (success).
-            RecordSizeStat(att_A, true, att_B, false, compute_final_cv(keys_Move, smart_masks_Split[best], M), 1 /*split*/, peak_lf);
             return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, smart_masks_Split[best], M);
         }
     }
@@ -1304,26 +1242,10 @@ SPLIT:
     n_active_fb = 1;
 #endif
 
-  att_B++; // fallback evaluates one more segment size (A does not count fallback)
   int best = FindValidMaskForM<kMaskCand>(keys_Move, current_M, masks_Split, split_req_bits, n_active_fb);
   if (best != -1) {
-        smo_fallback_.fetch_add(1, std::memory_order_relaxed);
-        smo_sum_chosenM_.fetch_add(fallback_M, std::memory_order_relaxed);
-        smo_sum_idealM_.fetch_add(start_M_Split, std::memory_order_relaxed);
-        smo_sum_keys_.fetch_add(N_Move, std::memory_order_relaxed);
-        smo_sum_slots_.fetch_add(fallback_M * kNumPairPerBucket, std::memory_order_relaxed);
-        // A: resize failed -> fallback. B: valid mask found in fallback (success).
-        RecordSizeStat(att_A, true, att_B, false, compute_final_cv(keys_Move, masks_Split[best], fallback_M), 2 /*fallback*/, peak_lf);
         return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, masks_Split[best], fallback_M);
     } else {
-        smo_fallback_.fetch_add(1, std::memory_order_relaxed);
-        smo_fallback_nomask_.fetch_add(1, std::memory_order_relaxed);
-        smo_sum_chosenM_.fetch_add(fallback_M, std::memory_order_relaxed);
-        smo_sum_idealM_.fetch_add(start_M_Split, std::memory_order_relaxed);
-        smo_sum_keys_.fetch_add(N_Move, std::memory_order_relaxed);
-        smo_sum_slots_.fetch_add(fallback_M * kNumPairPerBucket, std::memory_order_relaxed);
-        // A and B: terminal NO_MASK fallback. NO_MASK -> UINT64_MAX (full 64-bit hash).
-        RecordSizeStat(att_A, true, att_B, true, compute_final_cv(keys_Move, UINT64_MAX, fallback_M), 2 /*fallback*/, peak_lf);
         return SegmentSplit(pool_addr, current_M, cur_hdr, next_hdr, hash_key, key, value, NO_MASK, fallback_M);
     }
 }
@@ -1402,7 +1324,6 @@ bool MESH<K, V>::SegmentResizing(SharedAllocator* pool_addr, struct Header<K, V>
                         continue;
                     }
                 }
-                total_rehash_kv_.fetch_add(1, std::memory_order_relaxed); // rehashed KV counter (resize, bucket)
                 ret = cur_hdr->InsertKV(pool_addr, target_hash, target_key, target_value);
                 if (!ret) {
                     RetryInsert(pool_addr, cur_hdr, target_hash, target_key, target_value);
@@ -1434,7 +1355,6 @@ bool MESH<K, V>::SegmentResizing(SharedAllocator* pool_addr, struct Header<K, V>
                     continue;
                 }
             }
-            total_rehash_kv_.fetch_add(1, std::memory_order_relaxed); // rehashed KV counter (resize, stash)
             ret = cur_hdr->InsertKV(pool_addr, target_hash, target_key, target_value);
             if (!ret) {
                 RetryInsert(pool_addr, cur_hdr, target_hash, target_key, target_value);
@@ -1510,7 +1430,6 @@ template <typename K, typename V>
                                 continue;
                             }
                         }
-                        total_rehash_kv_.fetch_add(1, std::memory_order_relaxed); // rehashed KV counter (split, bucket)
                         ret = split_hdr->InsertKV(pool_addr, target_hash, target_key, target_value);
                         if (!ret) {
                             RetryInsert(pool_addr, split_hdr, target_hash, target_key, target_value);
@@ -1545,7 +1464,6 @@ template <typename K, typename V>
                             continue;
                         }
                     }
-                    total_rehash_kv_.fetch_add(1, std::memory_order_relaxed); // rehashed KV counter (split, stash)
                     ret = split_hdr->InsertKV(pool_addr, target_hash, target_key, target_value);
                     if (!ret) {
                         RetryInsert(pool_addr, split_hdr, target_hash, target_key, target_value);
@@ -1876,14 +1794,12 @@ float MESH<K, V>::Memory_Usage(void) {
 
 
             if (entry_idx == 0) {
-                /* To include directory usage, enable this code */
-                //total_bytes += sizeof(uintptr_t) * kDirectorySize;
+                total_bytes += sizeof(uintptr_t) * kDirectorySize;
                 if (directory_level == kMaxLevel - 2) {
                     for (int i = 0; i < kDirectorySize; ++i) {
                         Header_ptr* header_ptr = (Header_ptr*)directories[i].data;
                         if (header_ptr != nullptr) {
-                            /* To include directory usage, enable this code */
-                            //total_bytes += sizeof(uintptr_t) * kDirectorySize;
+                            total_bytes += sizeof(uintptr_t) * kDirectorySize;
                         }
                     }
                     if (directory_level == 0) break;

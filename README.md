@@ -116,7 +116,7 @@ The performance scripts take an optional `--group cxl|rdma` flag (default `cxl`)
 ### Quantifying (Figures 7 and 8)
 
 ```
-scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W100_R0_0_300M results/ 1 4 8 12
+scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W100_R0_D0_0_300M results/ 1 4 8 12
 ```
 
 Sweeps `MESH_MASK_CANDIDATES` — the compile-time knob controlling how many mask candidates MESH's DA-masking samples per resize — rebuilding MESH MEM with each value and saving its `-DLOAD_FACTOR` log to `results/MESH_MASK_<N>.out`. MESH-only (the candidate counts given, `1 4 8 12`, are optional and default to those values). Follow up with `scripts/analyze_load_factor.py results/MESH_MASK_*.out` to see how load-factor stability changes with candidate count.
@@ -124,7 +124,7 @@ Sweeps `MESH_MASK_CANDIDATES` — the compile-time knob controlling how many mas
 ### Throughput (Figure 11 and 15)
 
 ```
-scripts/throughput_thread_sweep.sh Synthetic_Skew_0_1_W100_R0_0_20M 1 4 16 96
+scripts/throughput_thread_sweep.sh Synthetic_Skew_0_1_W100_R0_D0_0_300M 1 4 16 96
 ```
 
 Runs each baseline at each given thread count (here 1, 4, 16, and 96) and prints a load/run throughput table. Add `--group rdma` for Figure 15.
@@ -132,7 +132,7 @@ Runs each baseline at each given thread count (here 1, 4, 16, and 96) and prints
 ### Latency (Figures 10a and 14)
 
 ```
-scripts/latency_single_thread.sh Synthetic_Skew_0_1_W100_R0_0_20M
+scripts/latency_single_thread.sh Synthetic_Skew_0_1_W100_R0_D0_0_300M
 ```
 
 Runs each baseline single-threaded and prints its per-operation latency percentiles (0/25/50/75/90/99/99.9/99.99/99.999/100%). Add `--group rdma` for Figure 14.
@@ -150,7 +150,7 @@ Runs each baseline's `QUEUE_LATENCY` build, which measures latency from arrival 
 These results do not depend on cache-line flushes, so this script has no `--group` option.
 
 ```
-scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W100_R0_0_300M results/
+scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W100_R0_D0_0_300M results/
 python3 scripts/analyze_load_factor.py results/*.out 
 ```
 

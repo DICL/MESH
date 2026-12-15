@@ -109,59 +109,6 @@ inline uint64_t rdtsc_end() {
   return (rdx << 32) | rax;
 }
 
-/* SMO / mask-selection statistics (always on).
- * All sums are accumulated over every SMO that allocates a bucket array
- * (resize + split + fallback), letting the benchmark derive:
- *   avg achieved local LF = sum_keys / sum_slots
- *   avg M overshoot       = sum_chosen_M / sum_ideal_M
- *   avg resize attempts   = sum_attempts / resize   */
-struct MeshMaskStats {
-    uint64_t resize;          // # SMOs resolved by resize (feasible mask found in resize search)
-    uint64_t split;           // # SMOs resolved by split  (feasible mask found in split search)
-    uint64_t fallback;        // # SMOs that fell through to the fallback split path
-    uint64_t fallback_nomask; // subset of fallback that used NO_MASK (no feasible mask at all)
-    uint64_t sum_attempts;    // sum of resize attempts-to-feasible (resize events only)
-    uint64_t sum_chosen_M;    // sum of the M actually chosen
-    uint64_t sum_ideal_M;     // sum of the ideal M (start_M / start_M_Split) for target LF
-    uint64_t sum_keys;        // sum of keys placed by the allocation
-    uint64_t sum_slots;       // sum of slots allocated (M * kNumPairPerBucket)
-};
-
-/* Segment-size attempt & final-mask balance statistics (single-thread measurement).
- * An "attempt" = evaluating candidate masks at ONE segment size (8 candidates at
- * the same size still count as 1). Two interpretations are tracked per operation:
- *   A (resize-loop only) : attempts counted only in the resize search; going to
- *                          split/fallback counts as a "fallback" outcome.
- *   B (whole operation)  : attempts counted across resize + split + fallback; a
- *                          "fallback" is only the terminal NO_MASK path.
- * CV = sigma/mu of per-bucket key counts of the FINAL applied mask (A/B common). */
-inline constexpr int kMaxAttempts = 64; // histogram cap; bin kMaxAttempts = ">= kMaxAttempts"
-struct MeshSizeStats {
-    uint64_t total_ops;                    // # resize operations (Structual_Modifying_Decision terminals)
-    uint64_t A_attempts_sum, A_fallback;   // interpretation A
-    uint64_t B_attempts_sum, B_fallback;   // interpretation B
-    uint64_t A_hist[kMaxAttempts + 1];
-    uint64_t B_hist[kMaxAttempts + 1];
-    double   cv_sum;                       // sum of final-mask CV over ALL operations
-    uint64_t cv_count;
-    double   cv_resize_sum;                // final-mask CV, resize-resolved operations only
-    uint64_t cv_resize_count;
-    double   cv_split_sum;                 // final-mask CV, split-resolved operations only
-    uint64_t cv_split_count;
-    double   cv_fallback_sum;              // final-mask CV, fallback-path operations only
-    uint64_t cv_fallback_count;
-    /* pre-SMO peak load factor = N_Total / (current_M * kNumPairPerBucket): how full
-     * the triggering segment was at the moment the SMO fired (all outcomes). */
-    uint64_t peak_count;                   // # SMOs recorded
-    double   peak_sum, peak_sumsq;         // for mean / std
-    double   peak_min, peak_max;
-    uint64_t peak_hist[21];                // 0.05-wide bins over [0,1]; bin i = [0.05i, 0.05(i+1)), bin 20 = >=1.0
-    double   peak_resize_sum;   uint64_t peak_resize_count;
-    double   peak_split_sum;    uint64_t peak_split_count;
-    double   peak_fallback_sum; uint64_t peak_fallback_count;
-};
-inline constexpr int kPeakBins = 21; // 20 x 0.05 bins over [0,1) + 1 overflow bin (>=1.0)
-
 template <typename K, typename V>
 class MESH;
 
@@ -445,69 +392,6 @@ public:
     void CountDirectoryNodes(struct Directory* directories, int level, size_t& dir_nodes, size_t& leaf_arrays);
     double Space_Utilization(void);
     double Average_Segment_Size(void);
-/* Rehashing statistics (always on) */
-    uint64_t TotalRehashKV(void) { return total_rehash_kv_.load(std::memory_order_relaxed); }
-    MeshMaskStats GetMaskStats(void) {
-        return MeshMaskStats{
-            smo_resize_.load(std::memory_order_relaxed),
-            smo_split_.load(std::memory_order_relaxed),
-            smo_fallback_.load(std::memory_order_relaxed),
-            smo_fallback_nomask_.load(std::memory_order_relaxed),
-            smo_sum_attempts_.load(std::memory_order_relaxed),
-            smo_sum_chosenM_.load(std::memory_order_relaxed),
-            smo_sum_idealM_.load(std::memory_order_relaxed),
-            smo_sum_keys_.load(std::memory_order_relaxed),
-            smo_sum_slots_.load(std::memory_order_relaxed),
-        };
-    }
-
-    /* Record one resize operation's segment-size attempts + final-mask CV.
-     * Single-thread measurement: plain counters, no atomics. */
-    // outcome: 0 = resize-resolved, 1 = split-resolved, 2 = fallback-path
-    void RecordSizeStat(uint32_t att_A, bool A_fallback, uint32_t att_B, bool B_fallback, double cv, int outcome, double peak_lf) {
-        // pre-SMO peak LF distribution (how full the segment was when the SMO fired)
-        stat_peak_count_++;
-        stat_peak_sum_ += peak_lf; stat_peak_sumsq_ += peak_lf * peak_lf;
-        if (peak_lf < stat_peak_min_) stat_peak_min_ = peak_lf;
-        if (peak_lf > stat_peak_max_) stat_peak_max_ = peak_lf;
-        int pb = (int)(peak_lf * 20.0);
-        if (pb < 0) pb = 0; else if (pb > 20) pb = 20;
-        stat_peak_hist_[pb]++;
-        if (outcome == 0)      { stat_peak_resize_sum_   += peak_lf; stat_peak_resize_count_++; }
-        else if (outcome == 1) { stat_peak_split_sum_    += peak_lf; stat_peak_split_count_++; }
-        else                   { stat_peak_fallback_sum_ += peak_lf; stat_peak_fallback_count_++; }
-
-        stat_total_ops_++;
-        uint32_t ia = att_A > (uint32_t)kMaxAttempts ? (uint32_t)kMaxAttempts : att_A;
-        uint32_t ib = att_B > (uint32_t)kMaxAttempts ? (uint32_t)kMaxAttempts : att_B;
-        stat_A_attempts_sum_ += att_A; stat_A_hist_[ia]++; if (A_fallback) stat_A_fallback_++;
-        stat_B_attempts_sum_ += att_B; stat_B_hist_[ib]++; if (B_fallback) stat_B_fallback_++;
-        stat_cv_sum_ += cv; stat_cv_count_++;
-        if (outcome == 0)      { stat_cv_resize_sum_   += cv; stat_cv_resize_count_++; }
-        else if (outcome == 1) { stat_cv_split_sum_    += cv; stat_cv_split_count_++; }
-        else                   { stat_cv_fallback_sum_ += cv; stat_cv_fallback_count_++; }
-    }
-
-    MeshSizeStats GetSizeStats(void) {
-        MeshSizeStats s{};
-        s.total_ops = stat_total_ops_;
-        s.A_attempts_sum = stat_A_attempts_sum_; s.A_fallback = stat_A_fallback_;
-        s.B_attempts_sum = stat_B_attempts_sum_; s.B_fallback = stat_B_fallback_;
-        for (int i = 0; i <= kMaxAttempts; ++i) { s.A_hist[i] = stat_A_hist_[i]; s.B_hist[i] = stat_B_hist_[i]; }
-        s.cv_sum = stat_cv_sum_; s.cv_count = stat_cv_count_;
-        s.cv_resize_sum = stat_cv_resize_sum_;     s.cv_resize_count = stat_cv_resize_count_;
-        s.cv_split_sum = stat_cv_split_sum_;       s.cv_split_count = stat_cv_split_count_;
-        s.cv_fallback_sum = stat_cv_fallback_sum_; s.cv_fallback_count = stat_cv_fallback_count_;
-        s.peak_count = stat_peak_count_;
-        s.peak_sum = stat_peak_sum_; s.peak_sumsq = stat_peak_sumsq_;
-        s.peak_min = (stat_peak_count_ ? stat_peak_min_ : 0.0);
-        s.peak_max = (stat_peak_count_ ? stat_peak_max_ : 0.0);
-        for (int i = 0; i < kPeakBins; ++i) s.peak_hist[i] = stat_peak_hist_[i];
-        s.peak_resize_sum = stat_peak_resize_sum_;     s.peak_resize_count = stat_peak_resize_count_;
-        s.peak_split_sum = stat_peak_split_sum_;       s.peak_split_count = stat_peak_split_count_;
-        s.peak_fallback_sum = stat_peak_fallback_sum_; s.peak_fallback_count = stat_peak_fallback_count_;
-        return s;
-    }
 /* For Debug */
     void FindAnyway(K find_key);
 
@@ -634,38 +518,6 @@ private:
 
 
     size_t power_of_2_; // Global Depth
-    float kSMOWeight;
-    std::atomic<uint64_t> total_rehash_kv_{0}; // total KV pairs moved during rehashing (resize + split)
-    /* SMO / mask-selection statistics (see MeshMaskStats / GetMaskStats) */
-    std::atomic<uint64_t> smo_resize_{0};
-    std::atomic<uint64_t> smo_split_{0};
-    std::atomic<uint64_t> smo_fallback_{0};
-    std::atomic<uint64_t> smo_fallback_nomask_{0};
-    std::atomic<uint64_t> smo_sum_attempts_{0};
-    std::atomic<uint64_t> smo_sum_chosenM_{0};
-    std::atomic<uint64_t> smo_sum_idealM_{0};
-    std::atomic<uint64_t> smo_sum_keys_{0};
-    std::atomic<uint64_t> smo_sum_slots_{0};
-    /* Segment-size attempt & final-mask CV stats (single-thread; plain counters) */
-    uint64_t stat_total_ops_ = 0;
-    uint64_t stat_A_attempts_sum_ = 0;
-    uint64_t stat_A_fallback_ = 0;
-    uint64_t stat_A_hist_[kMaxAttempts + 1] = {};
-    uint64_t stat_B_attempts_sum_ = 0;
-    uint64_t stat_B_fallback_ = 0;
-    uint64_t stat_B_hist_[kMaxAttempts + 1] = {};
-    double   stat_cv_sum_ = 0.0;
-    uint64_t stat_cv_count_ = 0;
-    double   stat_cv_resize_sum_ = 0.0;   uint64_t stat_cv_resize_count_ = 0;
-    double   stat_cv_split_sum_ = 0.0;    uint64_t stat_cv_split_count_ = 0;
-    double   stat_cv_fallback_sum_ = 0.0; uint64_t stat_cv_fallback_count_ = 0;
-    uint64_t stat_peak_count_ = 0;
-    double   stat_peak_sum_ = 0.0, stat_peak_sumsq_ = 0.0;
-    double   stat_peak_min_ = 1e300, stat_peak_max_ = -1e300;
-    uint64_t stat_peak_hist_[kPeakBins] = {};
-    double   stat_peak_resize_sum_ = 0.0;   uint64_t stat_peak_resize_count_ = 0;
-    double   stat_peak_split_sum_ = 0.0;    uint64_t stat_peak_split_count_ = 0;
-    double   stat_peak_fallback_sum_ = 0.0; uint64_t stat_peak_fallback_count_ = 0;
     Directory* rootDir_;
     static Reclaimer::HazardPointerList global_hp_list_;
     object_allocator<Bucket>* bucket_allocator;
