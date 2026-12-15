@@ -20,7 +20,7 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
 
 - **Hardware:** x86-64 CPU with BMI2 (`PEXT`) support — MESH's DA-masking (`src/MESH.hpp`) requires it, and the Makefile builds MESH with `-mbmi2`. Free memory should be at least `pool_size` (default 48 GB, see Configuration); reduce `pool_size` if your machine has less.
 - **OS:** Linux (tested on Ubuntu 24.04, kernel 6.8).
-- **Software:** GCC supporting C++20 (this environment: GCC 11.4), libnuma, libfmt (for SEPH), PMDK (built automatically from `third/pmdk` by `make`), Python 3.8+ (this environment: 3.10). On Ubuntu/Debian:
+- **Software:** GCC supporting C++20 (this environment: GCC 11.4), libnuma, libfmt (for SEPH), PMDK (built automatically from `third/pmdk` by `make`; SEPH also links against it, no separate libpmem/libpmemobj system packages needed), Python 3.8+ (this environment: 3.10). On Ubuntu/Debian:
   ```
   sudo apt install libnuma-dev libfmt-dev
   ```
@@ -30,7 +30,7 @@ The experiments in the paper were run on CXL memory (Samsung CMM-D and CMM-H). S
   git clone --recursive https://github.com/intel/pcm.git /path/to/pcm
   make -C /path/to/pcm
   ```
-  Then either `export PCM_DIR=/path/to/pcm` or pass it per-build, e.g. `make all PCM_DIR=/path/to/pcm`. Defaults to `/home/smrc/pcm` if unset.
+  Then either `export PCM_DIR=/path/to/pcm` or pass it per-build, e.g. `make all PCM_DIR=/path/to/pcm`. Defaults to `./pcm` if unset.
 
 ---
 

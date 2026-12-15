@@ -17,6 +17,11 @@ DASH_F := $(CXXFLAGS) -DDASHT \
 CLEVEL_F := $(CXXFLAGS) -DCLEVELT \
     -I./third/CLevel/src/common -I./third/CLevel -I./third/CLevel/src
 
+SEPH_F := $(CXXFLAGS) -DSEPHT \
+    -L./third/pmdk/src/nondebug \
+    -I./third/pmdk/src/include \
+    -Wl,-rpath,$(CURR)/third/pmdk/src/nondebug
+
 # ── PCM / bandwidth ──────────────────────────────────────────────────────────
 # Intel PCM (https://github.com/intel/pcm), built separately -- not vendored
 # in this repo. Override with `make PCM_DIR=/path/to/pcm` (or `export
@@ -31,7 +36,7 @@ MESH_LIBS   := -lpthread -lpcm -lnuma -mbmi2 -funroll-loops
 CCEH_LIBS   := -lpthread -lpmemobj -DDEVDAX -lpcm -lnuma
 DASH_LIBS   := -lpthread -lpmemobj -DDEVDAX -lpcm -lnuma
 PEA_LIBS    := -lpthread -lpcm -lnuma
-SEPH_LIBS   := -lpthread -lpmem -lpcm -lnuma -lfmt
+SEPH_LIBS   := -lpthread -lpmem -lpmemobj -lpcm -lnuma -lfmt
 RSOH_LIBS   := -lpthread -lpcm -lnuma
 CLEVEL_LIBS := -lpthread -lpmemobj -lpcm
 
@@ -132,7 +137,7 @@ LIBPCM:
 
 CUSTOM_PMDK:
 	chmod +x ./third/pmdk/utils/check-os.sh
-	make -C ./third/pmdk/src
+	make -C ./third/pmdk/src NDCTL_ENABLE=n
 
 # SHARD's task.h references jump_fcontext/make_fcontext/ontop_fcontext (coroutine
 # context-switch primitives) even though our threading model never actually enables
@@ -273,20 +278,20 @@ $(BIN_DIR)/PEA_LF_SYNTHETIC: benchmark.cpp hash_api.h
 	$(CXX) $(CXXFLAGS) -I./third/peahash/util $(PCM) $(BANDWIDTH_FLAG) -DPEAT -o $@ $< $(PEA_LIBS) -DSYNTHETIC -DCXL -DLOAD_FACTOR
 
 # ── SEPH ──────────────────────────────────────────────────────────────────────
-$(BIN_DIR)/SEPH_SYNTHETIC: benchmark.cpp hash_api.h
-	$(CXX) $(CXXFLAGS) $(PCM) $(BANDWIDTH_FLAG) -DSEPHT -o $@ $< $(SEPH_LIBS) -DSYNTHETIC -DCXL
+$(BIN_DIR)/SEPH_SYNTHETIC: benchmark.cpp hash_api.h CUSTOM_PMDK
+	$(CXX) $(SEPH_F) $(PCM) $(BANDWIDTH_FLAG) -o $@ $< $(SEPH_LIBS) -DSYNTHETIC -DCXL
 
-$(BIN_DIR)/SEPH_STANDARD: benchmark.cpp hash_api.h
-	$(CXX) $(CXXFLAGS) $(PCM) $(BANDWIDTH_FLAG) -DSEPHT -o $@ $< $(SEPH_LIBS) -DCXL
+$(BIN_DIR)/SEPH_STANDARD: benchmark.cpp hash_api.h CUSTOM_PMDK
+	$(CXX) $(SEPH_F) $(PCM) $(BANDWIDTH_FLAG) -o $@ $< $(SEPH_LIBS) -DCXL
 
-$(BIN_DIR)/SEPH_QUEUE: benchmark.cpp hash_api.h
-	$(CXX) $(CXXFLAGS) $(PCM) -DSEPHT -o $@ $< $(SEPH_LIBS) -DQUEUE_LATENCY -DCXL
+$(BIN_DIR)/SEPH_QUEUE: benchmark.cpp hash_api.h CUSTOM_PMDK
+	$(CXX) $(SEPH_F) $(PCM) -o $@ $< $(SEPH_LIBS) -DQUEUE_LATENCY -DCXL
 
-$(BIN_DIR)/SEPH_SYNTHETIC_LATENCY: benchmark.cpp hash_api.h
-	$(CXX) $(CXXFLAGS) $(PCM) $(BANDWIDTH_FLAG) -DSEPHT -o $@ $< $(SEPH_LIBS) -DSYNTHETIC -DCXL -DLATENCY
+$(BIN_DIR)/SEPH_SYNTHETIC_LATENCY: benchmark.cpp hash_api.h CUSTOM_PMDK
+	$(CXX) $(SEPH_F) $(PCM) $(BANDWIDTH_FLAG) -o $@ $< $(SEPH_LIBS) -DSYNTHETIC -DCXL -DLATENCY
 
-$(BIN_DIR)/SEPH_LF_SYNTHETIC: benchmark.cpp hash_api.h
-	$(CXX) $(CXXFLAGS) $(PCM) $(BANDWIDTH_FLAG) -DSEPHT -o $@ $< $(SEPH_LIBS) -DSYNTHETIC -DCXL -DLOAD_FACTOR
+$(BIN_DIR)/SEPH_LF_SYNTHETIC: benchmark.cpp hash_api.h CUSTOM_PMDK
+	$(CXX) $(SEPH_F) $(PCM) $(BANDWIDTH_FLAG) -o $@ $< $(SEPH_LIBS) -DSYNTHETIC -DCXL -DLOAD_FACTOR
 
 # ── RSOH ──────────────────────────────────────────────────────────────────────
 $(BIN_DIR)/RSOH_SYNTHETIC: benchmark.cpp hash_api.h
