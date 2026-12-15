@@ -13,7 +13,7 @@
 # per candidate count.
 #
 # Usage: scripts/mask_ablation_sweep.sh <workload_prefix> [outdir] [candidates...]
-# Default candidates: 16 24 32 48
+# Default candidates: 1 4 8 12
 set -u
 cd "$(dirname "$0")/.."
 mkdir -p bin
@@ -22,7 +22,7 @@ WORKLOAD="${1:?Usage: $0 <workload_prefix> [outdir] [candidates...]}"
 OUTDIR="${2:-mask_ablation_results}"
 shift $(( $# >= 2 ? 2 : 1 ))
 CANDIDATES=("$@")
-[ ${#CANDIDATES[@]} -eq 0 ] && CANDIDATES=(16 24 32 48)
+[ ${#CANDIDATES[@]} -eq 0 ] && CANDIDATES=(1 4 8 12)
 mkdir -p "$OUTDIR"
 
 PCM_DIR=/home/smrc/pcm

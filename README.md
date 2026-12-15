@@ -111,13 +111,13 @@ To generate all workloads used by the scripts at once, run `cd Synthetic && ./au
 
 | Figure | Experiment | Script | Paper setting |
 |---|---|---|---|
-| 7, 8 | Mask-candidate-count ablation | `mask_ablation_sweep.sh` | DRAM |
+| 7, 8 | Quantifying effect of each designs | `mask_ablation_sweep.sh` | DRAM |
 | 9, 13 | Load factor and memory usage | `load_factor_sweep.sh` + `analyze_load_factor.py` | 300M (Fig. 9), 100M (Fig. 13) inserts |
 | 10a | Single-thread insert latency | `latency_single_thread.sh` | CMM-D |
 | 11 | Throughput scalability | `throughput_thread_sweep.sh` | CMM-D, 1–96 threads |
 | 12 | Convoy effect | `convoy_effect.sh` | CMM-D, 96 threads, mean inter-arrival 15 ns |
 | 14 | Latency vs. RDMA-based indexes | `latency_single_thread.sh --group rdma` | CMM-H |
-| 15 | Scalability vs. RDMA-based indexes | `throughput_thread_sweep.sh --group rdma` | CMM-H |
+| 15 | Scalability vs. RDMA-based indexes | `throughput_thread_sweep.sh --group rdma` | CMM-H, 1-96 threads |
 
 ### Common Script Options
 
@@ -128,13 +128,13 @@ The performance scripts take an optional `--group cxl|rdma` flag (default `cxl`)
 - `cxl`: binaries for evaluating MESH against PM-based hash indexes (CCEH, Dash, SEPH, Pea, and CLevel) on CMM-D (Section 6.3). Since the PM-based indexes issue cache-line flushes, we keep these flushes enabled for a fair comparison and enable them in MESH as well.
 - `rdma`: binaries for evaluating MESH against RDMA-based hash indexes (RACE and SHARD) on CMM-H (Section 6.4). No index issues cache-line flushes in this group.
 
-### Mask-Candidate Ablation (Figures 7 and 8)
+### Quantifying (Figures 7 and 8)
 
 ```
-scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W100_R0_0_300M results/ 16 24 32 48
+scripts/mask_ablation_sweep.sh Synthetic_Skew_0_1_W100_R0_0_300M results/ 1 4 8 12
 ```
 
-Sweeps `MESH_MASK_CANDIDATES` — the compile-time knob controlling how many mask candidates MESH's DA-masking samples per resize — rebuilding MESH MEM with each value and saving its `-DLOAD_FACTOR` log to `results/MESH_MASK_<N>.out`. MESH-only (the candidate counts given, `16 24 32 48`, are optional and default to those values). Follow up with `scripts/analyze_load_factor.py results/MESH_MASK_*.out` to see how load-factor stability changes with candidate count.
+Sweeps `MESH_MASK_CANDIDATES` — the compile-time knob controlling how many mask candidates MESH's DA-masking samples per resize — rebuilding MESH MEM with each value and saving its `-DLOAD_FACTOR` log to `results/MESH_MASK_<N>.out`. MESH-only (the candidate counts given, `1 4 8 12`, are optional and default to those values). Follow up with `scripts/analyze_load_factor.py results/MESH_MASK_*.out` to see how load-factor stability changes with candidate count.
 
 ### Throughput (Figure 11 and 15)
 
@@ -166,7 +166,7 @@ These results do not depend on cache-line flushes, so this script has no `--grou
 
 ```
 scripts/load_factor_sweep.sh Synthetic_Skew_0_1_W100_R0_0_300M results/
-python3 scripts/analyze_load_factor.py results/*.out --skip 50
+python3 scripts/analyze_load_factor.py results/*.out 
 ```
 
 `load_factor_sweep.sh` runs the `-DLOAD_FACTOR` build of every index (MESH PERF/BAL/MEM, CCEH, Dash, SEPH, Pea, RACE, and SHARD; CLevel is excluded because its `load_factor()` is an unimplemented stub that always returns 0.0) and saves each per-epoch log to `results/<BIN>.out`. **Each run intentionally ends with `abort()` after the last epoch; this is expected.**
