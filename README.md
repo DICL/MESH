@@ -107,7 +107,7 @@ To generate all workloads used by the scripts at once, run `cd Synthetic && ./au
 
 ### Common Script Options
 
-All scripts are under `scripts/` and print results to stdout/stderr (no plotting). Each script builds the binaries it needs and skips, with a warning, any that fail to build in the current environment (e.g., CLevel if `lib/libClevel.a` is not present).
+All scripts are under `scripts/` and print results to stdout/stderr (no plotting). Each script builds the binaries it needs and skips, with a warning, any that fail to build in the current environment.
 
 The performance scripts take an optional `--group cxl|rdma` flag (default `cxl`):
 
